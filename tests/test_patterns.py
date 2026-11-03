@@ -376,6 +376,28 @@ def test_shortcut_rule_is_far_from_perfect(ds, name):
     assert f1 < 0.5, f"{name} alone scores F1={f1:.2f}: the look-alikes are too weak"
 
 
+def test_spike_ratio_rule_raises_real_false_alarms(ds):
+    """#55: 'amount > 5x the customer's category mean' must not separate spikes from splurges.
+    Before #55 legit splurges stopped at 5x, so this rule caught 49/57 spikes with 0 false alarms."""
+    tr = ds.traffic
+    spikes = {a.attack_id for a in ds.attacks if a.pattern == "amount_spike"}
+
+    def big(e):
+        return e.txn["amount"] / tr.category_mean(e.txn["customer_id"], e.txn["mcc"]) > 5
+    tp = sum(1 for e in ds.events if e.attack_id in spikes and big(e))
+    fp = sum(1 for e in ds.events if not e.attack_id and big(e))
+    assert tp > 0 and tp / (tp + fp) < 0.7, f"ratio>5: {tp} spikes vs {fp} legit"
+
+
+def test_splurges_overlap_spikes(ds, cfg):
+    tr = ds.traffic
+    ratios = [e.txn["amount"] / tr.category_mean(e.txn["customer_id"], e.txn["mcc"])
+              for e in ds.events if e.kind == "splurge"]
+    spike_min = cfg["fraud"]["amount_spike"]["mult"]["min"]
+    assert sum(r > spike_min for r in ratios) / len(ratios) > 0.1    # a real share inside spike range
+    assert sum(r < 4 for r in ratios) / len(ratios) > 0.6            # but most splurges stay modest
+
+
 # ---- reproducibility ---------------------------------------------------------
 
 def test_same_seed_same_dataset(cfg):

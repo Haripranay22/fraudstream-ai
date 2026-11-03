@@ -60,9 +60,10 @@ Stage 0 (setup) ✅
 | 52 | Checks: exact schema (no label fields in raw), keys (raw=card_id, labels=txn_id), each card on one partition, every label has its txn, fraud rate within ±20% of `target_share`, attack split within ±8 points of `split`. Out-of-order per card is reported only (Claude-decided, 1.14) | Each check maps to a Stage 1 guarantee. Tolerances are ~2.5 sd for 192 attacks; a fixed seed lands at +1.8/+1.4/−0.3/−2.8 points, so a real break shows up |
 | 53 | Wait up to 60 s for partition assignment, separate from the 15 s idle timeout (Claude-decided, 1.15) | Found in 1.15 B: a killed consumer keeps its partitions until `session.timeout.ms` (45 s). The first version gave up after 15 s and reported a false failure |
 | 54 | Stage 1 finished by Claude on request (2026-11-02): 1.14 spec + build, 1.15 experiments, 1.17 review. Quizzes 1.06/1.16 and the WATCH tasks were not done; the "what we learned" Q&A in the Stage 1 summary replaces them for now | Work got busy; keep momentum instead of stalling. Decisions #51-#53 are Claude's: review and own them before Stage 2 |
+| 55 | Legit splurges: long tail 2–8× (truncated Pareto, alpha 1.5) instead of uniform 2–5× (my decision, Option 1, 2026-11-03) | Splurges stopped at a 5× wall, so `amount/category mean > 5` caught 49/57 spikes with 0 false alarms. Real people do spend 6–8× their norm (a laptop, a ring, flights). Now the same rule catches 49 spikes but also 65 legit splurges (precision 0.43): a real trade-off to tune in Stage 2, and room for XGBoost to use context. Same random draws, so every other txn is unchanged |
 
 ## Open decisions (from the 1.17 review, yours to make before Stage 2)
-1. **Spike vs splurge shortcut (realism reviewer: blocking for spike evaluation).** `amount / category mean > 5` catches 49 of 57 spikes with 0 legit hits: legit splurges stop at exactly 5× (`traffic.splurge.mult.max`) and spikes start at 4×, so the overlap is thin. Options: raise splurge max to ~8× with a rare tail, or lower spike min to ~3× with a log-uniform draw. Then add `ratio>5` to the shortcut baseline and `tests/test_patterns.py`.
+1. ~~**Spike vs splurge shortcut**~~ Done, #55. `amount / category mean > 5` catches 49 of 57 spikes with 0 legit hits: legit splurges stop at exactly 5× (`traffic.splurge.mult.max`) and spikes start at 4×, so the overlap is thin. Options: raise splurge max to ~8× with a rare tail, or lower spike min to ~3× with a log-uniform draw. Then add `ratio>5` to the shortcut baseline and `tests/test_patterns.py`.
 2. **Card-rank artifact.** Attacks pick a card uniformly; legit traffic uses card weights 0.6/0.3/0.1. The 3rd card gets 17% of attacks but 3.6% of legit txns, so "rarely used card" is a mild synthetic leak. Fix (pick attacked cards by the same weights) or document it.
 3. **Thin positives.** 57 spike and 63 travel fraud txns: per-pattern metrics will be noisy. Raise those attack shares or move to 10k customers (#29) before Stage 2 evaluation.
 4. Stage 2 notes from the review: an explicit Spark `StructType` in `streaming/` (no type inference); Spark reads `event_time` from the payload, never the Kafka timestamp; a corrupt-record column instead of a dead-letter topic for now; partition count is frozen (see 1.15 C).
@@ -82,6 +83,7 @@ transactions.raw · fraud.labels · transactions.scored · alerts
 60.6k txns over 14 simulated days · fraud 1.50% · late 2.0% · 27 legit trips
 Shortcut F1 (each field alone as a fraud rule): declined 0.14 · online 0.05 · late 0.02 · away_from_home 0.12 · night 0.08 · amount>300 0.07 · amount>1000 0.11 · amount>2000 0.05
 Re-check after any generator change: a big jump means a look-alike broke (`tests/test_patterns.py` fails above 0.5).
+After #55 (unchanged above) · spikes, ratio>5: catches 49/57, 65 legit false alarms, precision 0.43 (test fails at precision ≥ 0.7)
 
 ## Stage 2 cautions (from the 1.11 reviews)
 - A label can be *read* before its txn: separate topics/partitions have no ordering between them. The label join must handle a `txn_id` it hasn't seen yet.
@@ -119,4 +121,4 @@ Precision, recall, F1, dollar-weighted recall, FPR, p50/p95 alert latency — pe
 
 ## Next
 Stage 1 done (tag `stage-1`). Verified 2026-11-02 on a clean Kafka: 60,589 raw (20,613 / 18,734 / 21,242 per partition) + 910 labels, `make check` all PASS, 99 tests pass.
-Before Stage 2: (optional) the 1.06 / 1.16 quiz questions in the Stage 1 summary; review decisions #51-#53 and settle "Open decisions". Then Stage 2 → dedupe on `txn_id` + rules spec.
+Stage 2 started 2026-11-03, work mode B (Claude builds Spark plumbing; I decide fraud logic). Open decision 1 done (#55). Next: open decision 2 (card-rank leak), 3 (thin positives), install Java 17, then dedupe on `txn_id` + rules spec.

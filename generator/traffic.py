@@ -73,6 +73,12 @@ def uniform(rng: random.Random, r: dict) -> float:
     return rng.uniform(r["min"], r["max"])
 
 
+def long_tail(rng: random.Random, r: dict) -> float:
+    """Truncated Pareto on [min, max]: most draws near min, a thinning tail up to max (#55)."""
+    lo, hi, a = r["min"], r["max"], r["tail_alpha"]
+    return lo / (1 - rng.random() * (1 - (lo / hi) ** a)) ** (1 / a)
+
+
 def randint(rng: random.Random, r: dict) -> int:
     return rng.randint(r["min"], r["max"])
 
@@ -251,7 +257,7 @@ class Traffic:
         amount = self.normal_amount(cust.customer_id, mcc)
         kind = "normal" if city == cust.home_city else "travel"
         if kind == "normal" and self.rng.random() < self.t["splurge"]["rate"]:
-            amount = self.category_mean(cust.customer_id, mcc) * uniform(self.rng, self.t["splurge"]["mult"])
+            amount = self.category_mean(cust.customer_id, mcc) * long_tail(self.rng, self.t["splurge"]["mult"])
             kind = "splurge"
         return self.make_event(self.pick_card(cust.customer_id), merchant, amount, ts, kind)
 

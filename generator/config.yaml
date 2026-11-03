@@ -70,7 +70,9 @@ traffic:
   merchant_popularity_sigma: 0.8     # some merchants are much busier than others (#40)
   card_weights: [0.6, 0.3, 0.1]      # the primary card is used most
   decline_rate: 0.03                 # legit declines (#35)
-  splurge: { rate: 0.01, mult: { min: 2, max: 5 } }    # legit big purchases (#34)
+  # legit big purchases (#34, #55): long tail up to 8x, so they overlap amount spikes (4-12x)
+  # instead of stopping at a wall. Higher tail_alpha = fewer big splurges.
+  splurge: { rate: 0.01, mult: { min: 2, max: 8, tail_alpha: 1.5 } }
   travel:                            # legit trips (#32)
     trip_prob_per_day: 0.0015        # x the customer's travel tendency
     tendency_sigma: 0.8
