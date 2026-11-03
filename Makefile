@@ -1,10 +1,12 @@
-.PHONY: up down logs ps clean topics
+.PHONY: up down logs ps clean topics produce check test
 
 # On Windows, plain `bash` resolves to the WSL launcher (System32\bash.exe); use Git Bash instead
 ifeq ($(OS),Windows_NT)
 BASH_EXE := "C:/Program Files/Git/bin/bash.exe"
+PY := .venv/Scripts/python
 else
 BASH_EXE := bash
+PY := .venv/bin/python
 endif
 
 up:        ## start Kafka + Kafka UI (http://localhost:8080)
@@ -24,3 +26,12 @@ clean:     ## stop and DELETE all Kafka data
 
 topics:    ## create the 4 pipeline topics (safe to re-run)
 	$(BASH_EXE) scripts/create_topics.sh
+
+produce:   ## replay the generated dataset into Kafka as fast as possible
+	$(PY) -m generator.producer --speed max
+
+check:     ## read both topics back and check them (1.14)
+	$(PY) -m tests.consume_check
+
+test:      ## unit tests (no Kafka needed)
+	$(PY) -m pytest -q

@@ -8,14 +8,15 @@ Course: "Apache Kafka for Data Engineering" (DataVidhya). WATCH is optional: wat
 - [x] 0.01 Problem framing, repo structure, CLAUDE.md, PROGRESS.md
 - [x] 0.02 git init, .gitignore, .env.example, README stub
 
-## Stage 1 — Generator + Kafka
+## Stage 1 — Generator + Kafka ✅
+Unticked WATCH tasks were skipped (optional, decision #54).
 - [ ] 1.01 WATCH — Sec 1 "Real-time Analytics Stack"; Sec 2 "Apache Kafka Masterclass", "Why Do We Need Kafka?"
 - [ ] 1.02 WATCH — Sec 3 Docker (first 2 lectures, skip if familiar); Sec 4 "Kafka Installation Guide Docker"
 - [x] 1.03 BUILD-CLAUDE — `docker-compose.yml` (Kafka KRaft + Kafka UI), `Makefile` (up/down/logs), `requirements.txt`. Done: `make up` works, Kafka UI shows the cluster at localhost:8080 (built by Claude before coaching mode)
 - [x] 1.03b QUIZ — Own the infra: `make clean` → `make up` yourself; answer 5 design questions on docker-compose.yml (listeners, KRaft roles, CLUSTER_ID + volume, auto-create off, RF=1). Done: answered without notes
 - [ ] 1.04 WATCH — Sec 5 "Kafka CLI Tools Basics", "Explore How Kafka Works (Internals)"
 - [x] 1.05 SPEC → BUILD — I decide partitions, retention, cleanup policy per topic; Claude writes `scripts/create_topics.sh`; I run it + produce/consume a test message by hand. Done: topics visible in UI, choices logged
-- [ ] 1.06 QUIZ — topics, partitions, offsets, brokers (3 questions)
+- [ ] 1.06 QUIZ (optional: questions in the Stage 1 summary) — topics, partitions, offsets, brokers (3 questions)
 - [ ] 1.07 WATCH — Sec 5 "Python - Producer and Consumer"
 - [x] 1.08 SPEC → BUILD — I spec the entity model + config knobs; Claude writes `generator/config.yaml` + `generator/entities.py` (customers w/ home geo, cards, merchants w/ MCC + geo). Done: script prints sample entities
 - [x] 1.09 SPEC → BUILD — `generator/patterns.py`: I define the 4 fraud patterns (thresholds, timing, mix); Claude implements the injectors + `tests/test_patterns.py` from my spec. Done: tests pass, each pattern is generated and labeled
@@ -25,16 +26,16 @@ Course: "Apache Kafka for Data Engineering" (DataVidhya). WATCH is optional: wat
 - [x] 1.11 SPEC → BUILD — I decide key, acks, idempotence, error handling; Claude writes `generator/producer.py`: key=card_id, acks=all, idempotence, callbacks; transactions → `transactions.raw`, labels → `fraud.labels`; configurable TPS. Done: messages flowing in UI, no labels in raw
 - [ ] 1.12 WATCH — Sec 6 Broker, Topics & Partitions (all 3). Log the partition-key decision in PROGRESS.md
 - [ ] 1.13 WATCH — Sec 5 Consumers Part 1–3
-- [ ] 1.14 SPEC → BUILD — I decide commit strategy + checks; Claude writes `tests/consume_check.py`: consumer group, manual commit, reports counts + fraud rate per pattern by joining raw + labels on txn_id. Done: rates match config within tolerance
-- [ ] 1.15 BREAK — kill broker mid-produce; crash consumer before commit; add a partition. Log observations
-- [ ] 1.16 QUIZ — producer delivery guarantees, consumer commits, rebalancing, key ordering (5 questions)
-- [ ] 1.17 Design review — I explain the Stage 1 architecture, Claude probes; update README section; `git tag stage-1`
+- [x] 1.14 SPEC → BUILD — I decide commit strategy + checks; Claude writes `tests/consume_check.py`: consumer group, manual commit, reports counts + fraud rate per pattern by joining raw + labels on txn_id. Done: rates match config within tolerance (built by Claude 2026-11-02, decisions #51-#53; all 7 checks pass live)
+- [x] 1.15 BREAK — kill broker mid-produce; crash consumer before commit; add a partition. Log observations (run by Claude 2026-11-02; your own re-run optional, see Break log)
+- [ ] 1.16 QUIZ (optional: questions in the Stage 1 summary) — producer delivery guarantees, consumer commits, rebalancing, key ordering (5 questions)
+- [x] 1.17 Design review — I explain the Stage 1 architecture, Claude probes; update README section; `git tag stage-1` (8-agent review by Claude 2026-11-02; your verbal walk-through still pending)
 
 ## Stage 1.5 — Avro + Schema Registry
 - [ ] 1.5 (expand when started) — WATCH Sec 8 → add Schema Registry to compose → migrate producer/consumer JSON → Avro
 
 ## Stage 2 — Spark scoring (expand when started; SPEC → BUILD)
-WATCH Sec 10 "Window Function"; Stock project: Spark batch + real-time lectures → dedupe on `txn_id` within the watermark (#47) → `streaming/rules.py` (my rule spec + reason codes) → `score_stream.py` → `transactions.scored` + `alerts` → `ml/` features, XGBoost, rules-vs-model eval → latency measurement
+**First: decide the open Stage 1 review items (PROGRESS.md → Open decisions).** WATCH Sec 10 "Window Function"; Stock project: Spark batch + real-time lectures → dedupe on `txn_id` within the watermark (#47) → `streaming/rules.py` (my rule spec + reason codes) → `score_stream.py` → `transactions.scored` + `alerts` → `ml/` features, XGBoost, rules-vs-model eval → latency measurement
 
 ## Stage 3 — Snowflake + dbt (expand when started; SPEC → BUILD; start Snowflake trial here)
 WATCH Stock project: Snowflake incremental; Sec 9 Kafka Connect intro → decide on sink method → raw tables → dbt staging/intermediate/marts → metrics marts

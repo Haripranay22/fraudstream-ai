@@ -56,12 +56,24 @@ Stage 0 (setup) ✅
 | 48 | Labels sent at `max(label_time, own txn's send time)`; `fraud.labels` key = `txn_id` (Claude-recommended, 1.11) | Honors label delay when switched on. A bank can't know fraud before the txn arrives. Labels need no per-card order; txn_id spreads evenly and is the join key |
 | 49 | Producer failure handling: Kafka retries up to 5 min (default), then the callback logs + counts the failure and the run continues; exit 1 if any failed/undelivered, 130 on Ctrl+C (flush first); local queue full → wait + retry, never drop; fail fast if Kafka is down or topics are missing (Claude-recommended, 1.11) | One bad message shouldn't stop a 34-min run, but no failure is silent |
 | 50 | Topics + `RAW_FIELDS` / `LABEL_FIELDS` / `PATTERNS` moved to `streaming/schemas.py` (does #43, 1.11) | One schema for the producer and (Stage 2) Spark. The producer enforces it: only `RAW_FIELDS` / `LABEL_FIELDS` leave the generator. `streaming/` must never import from `generator/` |
+| 51 | `consume_check.py`: group `consume-check`, auto-commit off, commit once after the report, and only if every check passed (a failed or partial run commits nothing). A mid-run rebalance fails the run instead of rewinding. Default reads both topics from the beginning (whole-topic checks); `--resume` reads from committed offsets (counts only). Duplicates dropped on `txn_id` and reported, not failed (Claude-decided, 1.14) | Commit after processing = at-least-once: a crash re-reads, never skips (proved in 1.15 B). Whole-topic checks need everything, so they always rewind. Duplicates are expected after a producer restart (#47) |
+| 52 | Checks: exact schema (no label fields in raw), keys (raw=card_id, labels=txn_id), each card on one partition, every label has its txn, fraud rate within ±20% of `target_share`, attack split within ±8 points of `split`. Out-of-order per card is reported only (Claude-decided, 1.14) | Each check maps to a Stage 1 guarantee. Tolerances are ~2.5 sd for 192 attacks; a fixed seed lands at +1.8/+1.4/−0.3/−2.8 points, so a real break shows up |
+| 53 | Wait up to 60 s for partition assignment, separate from the 15 s idle timeout (Claude-decided, 1.15) | Found in 1.15 B: a killed consumer keeps its partitions until `session.timeout.ms` (45 s). The first version gave up after 15 s and reported a false failure |
+| 54 | Stage 1 finished by Claude on request (2026-11-02): 1.14 spec + build, 1.15 experiments, 1.17 review. Quizzes 1.06/1.16 and the WATCH tasks were not done; the "what we learned" Q&A in the Stage 1 summary replaces them for now | Work got busy; keep momentum instead of stalling. Decisions #51-#53 are Claude's: review and own them before Stage 2 |
+
+## Open decisions (from the 1.17 review, yours to make before Stage 2)
+1. **Spike vs splurge shortcut (realism reviewer: blocking for spike evaluation).** `amount / category mean > 5` catches 49 of 57 spikes with 0 legit hits: legit splurges stop at exactly 5× (`traffic.splurge.mult.max`) and spikes start at 4×, so the overlap is thin. Options: raise splurge max to ~8× with a rare tail, or lower spike min to ~3× with a log-uniform draw. Then add `ratio>5` to the shortcut baseline and `tests/test_patterns.py`.
+2. **Card-rank artifact.** Attacks pick a card uniformly; legit traffic uses card weights 0.6/0.3/0.1. The 3rd card gets 17% of attacks but 3.6% of legit txns, so "rarely used card" is a mild synthetic leak. Fix (pick attacked cards by the same weights) or document it.
+3. **Thin positives.** 57 spike and 63 travel fraud txns: per-pattern metrics will be noisy. Raise those attack shares or move to 10k customers (#29) before Stage 2 evaluation.
+4. Stage 2 notes from the review: an explicit Spark `StructType` in `streaming/` (no type inference); Spark reads `event_time` from the payload, never the Kafka timestamp; a corrupt-record column instead of a dead-letter topic for now; partition count is frozen (see 1.15 C).
 
 ## Setup gotchas
 - Docker Hub pulls failed with `EOF` when both images downloaded in parallel. Fix: `docker pull apache/kafka:4.0.0` on its own, then `make up`.
 - Git Bash rewrites `/opt/...` paths in `docker exec`. Use PowerShell, or prefix `MSYS_NO_PATHCONV=1`.
 - `make topics` failed with `Bash/Service/0x80072747`: on Windows, plain `bash` is the WSL launcher (System32\bash.exe), not Git Bash. Fix: Makefile calls Git Bash by full path on Windows.
 - Kafka logs a few `ERROR ... DUPLICATE_BROKER_REGISTRATION / timed out` lines at startup — harmless race in combined mode; it registers seconds later.
+- On Windows, `.venv\Scripts\python.exe` is a launcher that starts the real Python as a child. Killing the launcher's PID leaves the child running. Use `taskkill /F /T /PID <pid>` (whole tree) to simulate a crash.
+- Use the venv: `.venv\Scripts\python -m ...` (system Python has no `faker`). Run tests with `python -m pytest` from the repo root.
 
 ## Kafka topics
 transactions.raw · fraud.labels · transactions.scored · alerts
@@ -90,5 +102,21 @@ Precision, recall, F1, dollar-weighted recall, FPR, p50/p95 alert latency — pe
 - **What happened:** sleep froze the producer and Docker's VM; on wake the host→container link (localhost:9092) was down for minutes. The producer kept queuing, librdkafka kept retrying, and everything not acked within `delivery.timeout.ms` (5 min) failed. ~8–9 min of traffic lost.
 - **What I learned:** "Local" errors = the client gave up, not the broker. A healthy broker can still be unreachable. Failures were loud and counted (#49), but lost messages are only recovered by re-running, which duplicates what already landed (#47): a later check showed 108k raw msgs for a 60.6k run until `make clean`. Same failure in prod = network partition / broker failover.
 
+### 1.15 A: broker stopped mid-produce (run by Claude, 2026-11-02)
+- **What broke:** `docker stop kafka` 20 s into a `--speed 20000` run; `docker start` 31 s later.
+- **What happened:** delivered froze at 15,508 while queued kept growing to 60k (the producer buffers locally). librdkafka logged `Disconnected` / `Connect ... failed` and retried. After the restart: all 61,499 delivered, failed 0, exit 0. `consume_check`: 60,589 unique txns, **0 duplicates**, all checks pass.
+- **What I learned:** an outage shorter than `delivery.timeout.ms` (5 min) is invisible in the data: retries + idempotence give exactly one copy per message within one run. Compare the laptop-sleep break, where the outage was longer than 5 min and messages failed. The difference is outage length vs the delivery timeout.
+
+### 1.15 B: consumer crashed before commit (run by Claude, 2026-11-02)
+- **What broke:** queued a 246k-message backlog (4 producer re-runs), started `consume_check --resume`, force-killed it 3 s in (mid-read).
+- **What happened:** the group's committed offsets didn't move (lag stayed 245,996). The next `--resume` waited 42 s, then re-read the whole backlog, including the part the dead run had already read, and committed: lag 0. The first try reported a false failure: it gave up after its 15 s idle timeout while the dead member still held the partitions (fixed, #53).
+- **What I learned:** commit after processing = at-least-once: a crash costs a re-read, never a skip. A crashed member isn't removed until `session.timeout.ms` (45 s) passes, so the group pauses that long. A clean `close()` leaves at once. Also: reading 61k msgs took 1.7 s, so the first kill attempts came too late (and on Windows, killing the venv launcher doesn't kill Python).
+
+### 1.15 C: added a partition (run by Claude, 2026-11-02, scratch topic `break.partitions`)
+- **What broke:** 200 card keys on a 3-partition topic, then `--alter --partitions 4`, then the same keys again.
+- **What happened:** **152 of 200 cards (76%)** now land on a different partition. Scratch topic deleted afterwards; `transactions.raw` untouched.
+- **What I learned:** partition = `hash(key) % partition count`, so changing the count reshuffles almost every key, not just 1/4. Old events for a card stay on the old partition and new ones go to the new one, so per-card order across the change is gone. That's why partitions are chosen up front (#18). To grow later: a new topic + migration, not `--alter`.
+
 ## Next
-See ROADMAP.md → 1.06 QUIZ, then 1.14 SPEC (consume_check.py). 1.11 verified: clean run at `--speed 6000` gave exactly 60,589 raw (20,613 / 18,734 / 21,242 per partition) + 910 labels
+Stage 1 done (tag `stage-1`). Verified 2026-11-02 on a clean Kafka: 60,589 raw (20,613 / 18,734 / 21,242 per partition) + 910 labels, `make check` all PASS, 99 tests pass.
+Before Stage 2: (optional) the 1.06 / 1.16 quiz questions in the Stage 1 summary; review decisions #51-#53 and settle "Open decisions". Then Stage 2 → dedupe on `txn_id` + rules spec.
