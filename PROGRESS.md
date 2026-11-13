@@ -62,11 +62,13 @@ Stage 0 (setup) ✅
 | 54 | Stage 1 finished by Claude on request (2026-11-02): 1.14 spec + build, 1.15 experiments, 1.17 review. Quizzes 1.06/1.16 and the WATCH tasks were not done; the "what we learned" Q&A in the Stage 1 summary replaces them for now | Work got busy; keep momentum instead of stalling. Decisions #51-#53 are Claude's: review and own them before Stage 2 |
 | 55 | Legit splurges: long tail 2–8× (truncated Pareto, alpha 1.5) instead of uniform 2–5× (my decision, Option 1, 2026-11-03) | Splurges stopped at a 5× wall, so `amount/category mean > 5` caught 49/57 spikes with 0 false alarms. Real people do spend 6–8× their norm (a laptop, a ring, flights). Now the same rule catches 49 spikes but also 65 legit splurges (precision 0.43): a real trade-off to tune in Stage 2, and room for XGBoost to use context. Same random draws, so every other txn is unchanged |
 | 56 | Attack victims picked by card usage: owner's txns/day × the card's 0.6/0.3/0.1 share, for `_victim()` and the per-merchant card-testing sample (my decision, Option A, 2026-11-12) | Uniform picking over cards made fraud rate depend on the card: rank 1/2/3 = 0.97% / 2.43% / 6.14%, owning 1/2/3 cards = 0.71% / 1.66% / 1.97% (customer_id is in raw, so a model could learn both). Real cards get compromised where they're used. After: rank 1.54/1.40/1.35%, cards owned 1.74/1.38/1.43% (overall 1.50%). Test `test_fraud_rate_flat_across_cards` fails above 2× the overall rate |
+| 57 | 10,000 customers (was 1,000), same 14 days and 1.5% fraud (my decision, Option A, 2026-11-12). Closes #29 | At 1k a 30% time-split test set holds ~14 spike and ~14 travel attacks: recall ±21 pts at 95%. At 10k: 506 spike / 393 travel / 524 velocity / 338 testing attacks, ±6–7 pts. More customers, not more days, so per-customer history depth is unchanged. Paced replay still ~34 min (~300 TPS); generation 19 s; ~200 MB in Kafka |
+| 58 | Plumbing tests (producer, consume check, entities) use a 1k world via `tests/small_world.py`; `test_patterns.py` keeps the real 10k config (Claude-decided, #57) | Full suite on 10k took ~4.5 min (was 21 s). Plumbing tests check mechanics, not fraud statistics; realism and anti-shortcut checks must run on the data we actually ship. Suite now ~1 min |
 
 ## Open decisions (from the 1.17 review, yours to make before Stage 2)
 1. ~~**Spike vs splurge shortcut**~~ Done, #55. `amount / category mean > 5` catches 49 of 57 spikes with 0 legit hits: legit splurges stop at exactly 5× (`traffic.splurge.mult.max`) and spikes start at 4×, so the overlap is thin. Options: raise splurge max to ~8× with a rare tail, or lower spike min to ~3× with a log-uniform draw. Then add `ratio>5` to the shortcut baseline and `tests/test_patterns.py`.
 2. ~~**Card-rank artifact.**~~ Done, #56. Attacks pick a card uniformly; legit traffic uses card weights 0.6/0.3/0.1. The 3rd card gets 17% of attacks but 3.6% of legit txns, so "rarely used card" is a mild synthetic leak. Fix (pick attacked cards by the same weights) or document it.
-3. **Thin positives.** 57 spike and 63 travel fraud txns: per-pattern metrics will be noisy. Raise those attack shares or move to 10k customers (#29) before Stage 2 evaluation.
+3. ~~**Thin positives.**~~ Done, #57. 57 spike and 63 travel fraud txns: per-pattern metrics will be noisy. Raise those attack shares or move to 10k customers (#29) before Stage 2 evaluation.
 4. Stage 2 notes from the review: an explicit Spark `StructType` in `streaming/` (no type inference); Spark reads `event_time` from the payload, never the Kafka timestamp; a corrupt-record column instead of a dead-letter topic for now; partition count is frozen (see 1.15 C).
 
 ## Setup gotchas
@@ -80,12 +82,13 @@ Stage 0 (setup) ✅
 ## Kafka topics
 transactions.raw · fraud.labels · transactions.scored · alerts
 
-## Generator baselines (1.09, seed 42)
+## Generator baselines (seed 42)
 60.6k txns over 14 simulated days · fraud 1.50% · late 2.0% · 27 legit trips
 Shortcut F1 (each field alone as a fraud rule): declined 0.14 · online 0.05 · late 0.02 · away_from_home 0.12 · night 0.08 · amount>300 0.07 · amount>1000 0.11 · amount>2000 0.05
 Re-check after any generator change: a big jump means a look-alike broke (`tests/test_patterns.py` fails above 0.5).
 After #55 (unchanged above) · spikes, ratio>5: catches 49/57, 65 legit false alarms, precision 0.43 (test fails at precision ≥ 0.7)
 After #56 (attack draws shifted, legit txns unchanged): 60,596 txns, fraud 911 (1.50%) · fraud txns: card_testing 474, velocity 315, travel 74, spike 48 · declined 0.23 · online 0.05 · late 0.02 · away 0.13 · night 0.10 · amount>300 0.05 · >1000 0.07 · >2000 0.05 · ratio>5: 44/48 spikes, 65 legit, precision 0.40. `declined` rose 0.14 → 0.23 because card testing happens to be 52% of fraud txns at seed 42 (36% before). It tracks that share across seeds (old code, seed 3: 57% share, F1 0.24), so it's seed noise from big per-merchant attacks, not the fix
+**Current, after #57 (10k customers):** 618,681 txns · fraud 9,300 (1.50%) · late 2.01% · 275 legit trips · fraud txns: card_testing 4,188, velocity 4,003, travel 603, spike 506 · shortcut F1: declined 0.19 · online 0.05 · late 0.02 · away 0.11 · night 0.08 · amount>300 0.06 · >1000 0.09 · >2000 0.05 · ratio>5: 435/506 spikes, 856 legit, precision 0.34 · fraud rate by card rank 1.52/1.45/1.45%, by cards owned 1.52/1.50/1.50%
 
 ## Stage 2 cautions (from the 1.11 reviews)
 - A label can be *read* before its txn: separate topics/partitions have no ordering between them. The label join must handle a `txn_id` it hasn't seen yet.
@@ -123,4 +126,4 @@ Precision, recall, F1, dollar-weighted recall, FPR, p50/p95 alert latency — pe
 
 ## Next
 Stage 1 done (tag `stage-1`). Verified 2026-11-02 on a clean Kafka: 60,589 raw (20,613 / 18,734 / 21,242 per partition) + 910 labels, `make check` all PASS, 99 tests pass.
-Stage 2 started 2026-11-03, work mode B (Claude builds Spark plumbing; I decide fraud logic). Open decision 1 done (#55). Open decision 2 done (#56). Next: open decision 3 (thin positives; spikes fell to 48 txns at seed 42), install Java 17, then dedupe on `txn_id` + rules spec.
+Stage 2 started 2026-11-03, work mode B (Claude builds Spark plumbing; I decide fraud logic). Open decision 1 done (#55). Open decisions 2 (#56) and 3 (#57) done. Next: install Java 17, then dedupe on `txn_id` + rules spec, install Java 17, then dedupe on `txn_id` + rules spec.

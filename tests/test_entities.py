@@ -5,12 +5,13 @@ from collections import Counter
 
 import pytest
 
-from generator.entities import build_world, load_config
+from generator.entities import build_world
+from tests.small_world import small_world_config
 
 
 @pytest.fixture(scope="module")
 def cfg():
-    return load_config()
+    return small_world_config()
 
 
 @pytest.fixture(scope="module")

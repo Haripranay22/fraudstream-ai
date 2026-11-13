@@ -8,6 +8,7 @@ import pytest
 
 from generator.clock import SimClock, parse_utc, to_iso
 from generator.entities import load_config
+from tests.small_world import small_world_config
 from generator.patterns import Dataset, generate
 from generator.producer import Stats, build_schedule, encode, exit_code, parse_speed, replay
 from generator.traffic import Event
@@ -16,7 +17,7 @@ from streaming.schemas import LABEL_FIELDS, RAW_FIELDS, TOPIC_LABELS, TOPIC_RAW
 
 @pytest.fixture(scope="module")
 def ds():
-    return generate(load_config())
+    return generate(small_world_config())
 
 
 @pytest.fixture(scope="module")

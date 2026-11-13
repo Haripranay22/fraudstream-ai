@@ -18,14 +18,14 @@ generator (simulated clock)          Kafka (KRaft, 1 broker, 3 partitions per to
 **Run it**
 ```bash
 make up && make topics      # Kafka + Kafka UI (localhost:8080), 4 topics
-make produce                # 60,589 txns + 910 labels (or: python -m generator.producer, paced ~34 min)
+make produce                # 618,681 txns + 9,300 labels (or: python -m generator.producer, paced ~34 min at ~300 TPS)
 make check                  # counts, fraud rate per pattern, 7 checks; exit 0 = all pass
-make test                   # 99 unit tests, no Kafka needed
+make test                   # 103 unit tests (~1 min), no Kafka needed
 ```
 
 **Delivery guarantees.** The producer uses `acks=all` and idempotence, so retries inside one run never duplicate a message. With one broker (replication factor 1), `acks=all` adds no durability locally; the setting is there for a real cluster. A producer restart resends everything with the same `txn_id`s, so delivery is at-least-once. Downstream dedupes on `txn_id` (the check does; Stage 2 will). The consumer commits only after a passing report, so a crash means a re-read, never a skip. Nothing here is exactly-once.
 
-**Verified** (seed 42, clean topics): 60,589 raw (20,613 / 18,734 / 21,242 per partition) + 910 labels, 1.50% fraud, every label joins its txn, every card stays on one partition.
+**Verified** (Stage 1 world of 1,000 customers, seed 42, clean topics): 60,589 raw (20,613 / 18,734 / 21,242 per partition) + 910 labels, 1.50% fraud, every label joins its txn, every card stays on one partition.
 
 **Failure behavior** (break experiments, [PROGRESS.md](PROGRESS.md) → Break log):
 - Broker down 31 s mid-produce: deliveries paused, then all 61,499 landed; 0 lost, 0 duplicates.
@@ -49,7 +49,7 @@ All data is synthetic, made by `generator/` (run `python -m generator.patterns` 
 | `amount_spike` | One purchase at 4–12× what the customer normally spends in that category |
 | `card_testing` | Tiny probes with heavy declines: several on one card (sometimes followed by a cash-out), or many cards at one merchant |
 
-Legit traffic includes look-alikes for each pattern: rapid purchase sprees, real trips, 2–5× splurges, 3% declines. 2% of all transactions arrive late, fraud and legit alike. No single field identifies fraud on its own; `tests/test_patterns.py` checks this.
+Legit traffic includes look-alikes for each pattern: rapid purchase sprees, real trips, 2–8× splurges, 3% declines. 2% of all transactions arrive late, fraud and legit alike. No single field identifies fraud on its own; `tests/test_patterns.py` checks this.
 
 ### What gets published
 - **`transactions.raw`**: `txn_id, card_id, customer_id, merchant_id, mcc, amount, currency, channel, lat, lon, status, event_time`. `lat`/`lon` are the merchant's location (null online). Times are ISO-8601 UTC.
@@ -58,7 +58,7 @@ Legit traffic includes look-alikes for each pattern: rapid purchase sprees, real
 **Hidden generator metadata** never leaves the generator: spend profiles, behavior profiles, merchant popularity, trips, scenario tags, scheduled send times, and fraud targeting weights.
 
 ### Known limitations
-- 1,000 customers, 200 merchants, 10 US cities; USD only; no DST.
+- 10,000 customers, 200 merchants, 10 US cities; USD only; no DST.
 - No device, IP, account-takeover, recurring-payment, or merchant-compromise signals.
 - Patterns don't overlap yet (no hybrid attacks).
 - Labels are instant by default; a 1–30 day label delay exists in config but is off.

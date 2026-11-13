@@ -338,10 +338,10 @@ def test_some_cards_arrive_out_of_order(ds):
 
 
 # ---- anti-shortcut: no single field identifies fraud -------------------------
-# Baseline F1 at seed 42, after #42 (attack timing blend). If a generator change pushes one
+# Baseline F1 at seed 42, 10k customers (#57). If a generator change pushes one
 # of these up a lot, a look-alike broke or a pattern became too easy:
-#   declined 0.14 | online 0.05 | late 0.02 | away_from_home 0.12 | night 0.08
-#   amount>300 0.07 | amount>1000 0.11 | amount>2000 0.05
+#   declined 0.19 | online 0.05 | late 0.02 | away_from_home 0.11 | night 0.08
+#   amount>300 0.06 | amount>1000 0.09 | amount>2000 0.05
 
 def _local_hour(ds, e):
     tr = ds.traffic

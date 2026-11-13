@@ -5,7 +5,7 @@ import zlib
 
 import pytest
 
-from generator.entities import load_config
+from tests.small_world import small_world_config
 from generator.patterns import generate
 from generator.producer import build_schedule, encode
 from streaming.schemas import TOPIC_LABELS, TOPIC_RAW
@@ -14,7 +14,7 @@ from tests.consume_check import Tally, checks, consume, per_pattern
 
 @pytest.fixture(scope="module")
 def cfg():
-    return load_config()
+    return small_world_config()
 
 
 @pytest.fixture(scope="module")
