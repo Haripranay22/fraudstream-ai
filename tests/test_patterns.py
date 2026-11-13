@@ -389,6 +389,24 @@ def test_spike_ratio_rule_raises_real_false_alarms(ds):
     assert tp > 0 and tp / (tp + fp) < 0.7, f"ratio>5: {tp} spikes vs {fp} legit"
 
 
+@pytest.mark.parametrize("group", ["card_rank", "cards_owned"])
+def test_fraud_rate_flat_across_cards(ds, group):
+    """#56: victims are picked by card usage, so the fraud rate per txn doesn't depend on which
+    of the customer's cards it is, or how many cards they own. Before #56 (uniform over cards):
+    rank 1/2/3 = 0.97% / 2.43% / 6.14%, owns 1/2/3 cards = 0.71% / 1.66% / 1.97%."""
+    tr = ds.traffic
+    key = {c.card_id: (i if group == "card_rank" else len(cards))
+           for cards in tr.cards_of.values() for i, c in enumerate(cards)}
+    txns, fraud = Counter(), Counter()
+    for e in ds.events:
+        k = key[e.txn["card_id"]]
+        txns[k] += 1
+        fraud[k] += e.attack_id is not None
+    overall = sum(fraud.values()) / sum(txns.values())
+    rates = {k: fraud[k] / txns[k] for k in txns}
+    assert all(overall / 2 < r < overall * 2 for r in rates.values()), f"{group}: {rates} vs {overall:.2%}"
+
+
 def test_splurges_overlap_spikes(ds, cfg):
     tr = ds.traffic
     ratios = [e.txn["amount"] / tr.category_mean(e.txn["customer_id"], e.txn["mcc"])

@@ -53,6 +53,24 @@ class Injector:
         self.tr, self.f, self.rng = traffic, cfg["fraud"], rng
         clock = traffic.clock
         self.window = (clock.start + timedelta(days=self.f["warmup_days"]), clock.end - timedelta(hours=6))
+        # Victims are picked in proportion to how much each card is used (#56): a card is
+        # compromised where it's used, so fraud per txn doesn't depend on card rank or card count.
+        self.cards = traffic.world.cards
+        self.card_usage = [self._usage(card) for card in self.cards]
+
+    def _usage(self, card: Card) -> float:
+        """Expected legit share of this card: owner's txns/day x the card's share of the owner's cards."""
+        cards = self.tr.cards_of[card.customer_id]
+        weights = self.tr.t["card_weights"][:len(cards)]
+        return self.tr.profiles[card.customer_id].txns_per_day * weights[cards.index(card)] / sum(weights)
+
+    def _used_cards(self, n: int) -> list[Card]:
+        """n distinct cards, each draw weighted by usage (a weighted sample without replacement)."""
+        picked: dict[str, Card] = {}
+        while len(picked) < n:
+            card = self.rng.choices(self.cards, weights=self.card_usage)[0]
+            picked.setdefault(card.card_id, card)
+        return list(picked.values())
 
     def run(self, events: list[Event]) -> list[Attack]:
         builders = {
@@ -96,9 +114,9 @@ class Injector:
                 return ts
 
     def _victim(self) -> tuple[Card, Customer, datetime]:
-        """A random card, and an attack start when its owner is at home (keeps patterns apart from legit trips)."""
+        """A usage-weighted card, and an attack start when its owner is at home (keeps patterns apart from legit trips)."""
         while True:
-            card = self.rng.choice(self.tr.world.cards)
+            card = self._used_cards(1)[0]
             cust = self.tr.customers[card.customer_id]
             ts = self._start(cust)
             if self.tr.where(cust, ts) == cust.home_city:
@@ -226,7 +244,7 @@ class Injector:
         if not pool:
             return []
         m = self.rng.choice(pool)
-        cards = self.rng.sample(self.tr.world.cards, randint(self.rng, p["cards"]))
+        cards = self._used_cards(randint(self.rng, p["cards"]))
         start = self._start(self.tr.customers[self.rng.choice(self.tr.world.cards).customer_id])  # the fraudster keeps some customer's hours
         window = timedelta(minutes=uniform(self.rng, p["window_min"]))
         times = sorted(start + window * self.rng.random() for _ in cards)
