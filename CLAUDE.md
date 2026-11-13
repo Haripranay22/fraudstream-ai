@@ -36,4 +36,4 @@ I own the design decisions; Claude writes the code from my spec; I prove I under
 - Don't run them for WATCH/QUIZ/BREAK tasks or small fixes. Each agent re-reads the repo, so they're slow and costly.
 - Agents report findings; I still decide. Domain/design fixes they raise go through the normal propose → confirm loop.
 
-Current stage: 1
+Current stage: 2

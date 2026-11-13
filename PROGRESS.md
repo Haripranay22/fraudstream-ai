@@ -126,4 +126,4 @@ Precision, recall, F1, dollar-weighted recall, FPR, p50/p95 alert latency — pe
 
 ## Next
 Stage 1 done (tag `stage-1`). Verified 2026-11-02 on a clean Kafka: 60,589 raw (20,613 / 18,734 / 21,242 per partition) + 910 labels, `make check` all PASS, 99 tests pass.
-Stage 2 started 2026-11-03, work mode B (Claude builds Spark plumbing; I decide fraud logic). Open decision 1 done (#55). Open decisions 2 (#56) and 3 (#57) done. Next: install Java 17, then dedupe on `txn_id` + rules spec, install Java 17, then dedupe on `txn_id` + rules spec.
+Stage 2 started 2026-11-03, work mode B (Claude builds Spark plumbing; I decide fraud logic). Open decision 1 done (#55). Open decisions 2 (#56) and 3 (#57) done. Verified 2026-11-12 on a clean Kafka with 10k customers: 618,681 raw (214,931 / 204,008 / 199,742 per partition) + 9,300 labels, produced at max speed in 34 s, 0 failed, 0 duplicates, `make check` all 7 PASS (attack split within 2.3 pts). Next: install Java 17, then dedupe on `txn_id` + rules spec, install Java 17, then dedupe on `txn_id` + rules spec.
