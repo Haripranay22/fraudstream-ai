@@ -5,7 +5,6 @@ Not the scoring job: it reads everything once and stops. It reads fraud.labels o
 them; the label join below is a check, never a pattern for scoring code (#63).
 """
 
-import os
 import sys
 
 from pyspark.sql import DataFrame, SparkSession
@@ -13,15 +12,14 @@ from pyspark.sql import functions as F
 
 from streaming.eval_schemas import LABEL_REQUIRED, LABEL_SCHEMA
 from streaming.schemas import PATTERNS, TOPIC_LABELS, TOPIC_RAW
+from streaming.settings import KAFKA_BOOTSTRAP_SERVERS
 from streaming.spark_schemas import parse
-
-BOOTSTRAP = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "kafka:29092")
 
 
 def read_topic(spark: SparkSession, topic: str) -> DataFrame:
     """Everything in the topic right now, as a batch (a stream would use readStream)."""
     return (spark.read.format("kafka")
-            .option("kafka.bootstrap.servers", BOOTSTRAP)
+            .option("kafka.bootstrap.servers", KAFKA_BOOTSTRAP_SERVERS)
             .option("subscribe", topic)
             .option("startingOffsets", "earliest")
             .option("endingOffsets", "latest")
@@ -36,7 +34,8 @@ def main() -> int:
     spark = SparkSession.builder.appName("smoke-read").getOrCreate()
 
     raw = parse(read_topic(spark, TOPIC_RAW)).cache()
-    labels = parse(read_topic(spark, TOPIC_LABELS), LABEL_SCHEMA, "label_time", LABEL_REQUIRED).cache()
+    labels = parse(read_topic(spark, TOPIC_LABELS), LABEL_SCHEMA, "label_time", LABEL_REQUIRED,
+                   max_future_s=None).cache()
 
     r = raw.withColumn("_key_mismatch", F.col("_key") != F.col("card_id")).agg(
         F.count("*").alias("rows"),

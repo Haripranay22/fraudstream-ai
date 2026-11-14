@@ -161,3 +161,25 @@ def test_tombstone_is_corrupt_and_keeps_its_key(spark):
 def test_extra_fields_are_ignored(spark):
     row = parsed(spark, [txn(fraud_pattern="card_testing")])[0]
     assert "fraud_pattern" not in row.asDict() and row["_corrupt"] is False
+
+
+@pytest.mark.parametrize("event_time, corrupt", [
+    ("2026-11-13T09:04:59Z", False),   # 5 min of clock drift is allowed (SENT_AT = 09:00)
+    ("2026-11-13T09:05:01Z", True),    # later than kafka_time + 5 min: a broken clock
+    ("2099-01-01T00:00:00Z", True),
+])
+def test_event_time_in_the_future_is_corrupt(spark, event_time, corrupt):
+    """#66: one future txn would push the watermark ahead and every later txn would look late."""
+    assert parsed(spark, [txn(event_time=event_time)])[0]["_corrupt"] is corrupt
+
+
+def test_future_check_is_off_when_max_future_s_is_none(spark):
+    df = parse(kafka_rows(spark, [txn(event_time="2099-01-01T00:00:00Z")]), max_future_s=None)
+    assert df.first()["_corrupt"] is False
+
+
+def test_no_kafka_timestamp_does_not_flag_future(spark):
+    rows = [(b"card_1", txn().encode(), "t", 0, 0, None)]
+    df = spark.createDataFrame(rows, "key binary, value binary, topic string, partition int, "
+                                     "offset long, timestamp timestamp")
+    assert parse(df).first()["_corrupt"] is False

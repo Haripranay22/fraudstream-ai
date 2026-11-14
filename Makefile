@@ -1,4 +1,4 @@
-.PHONY: up down logs ps clean topics produce check test spark-build spark-smoke spark-test
+.PHONY: up down logs ps clean topics produce check test spark-build spark-smoke spark-dedupe spark-test
 
 # On Windows, plain `bash` resolves to the WSL launcher (System32\bash.exe); use Git Bash instead
 ifeq ($(OS),Windows_NT)
@@ -44,6 +44,9 @@ spark-build: ## build the Spark image (once, and after docker/ changes)
 
 spark-smoke: ## Spark reads both topics as a batch and checks them
 	$(SPARK) spark-submit streaming/smoke_read.py
+
+spark-dedupe: ## dedupe stream over transactions.raw, resumes from its checkpoint (ARGS=--reset to start over)
+	$(SPARK) spark-submit streaming/dedupe_check.py $(ARGS)
 
 spark-test:  ## Spark unit tests, inside the container
 	$(SPARK) python3 -m pytest -q -p no:cacheprovider tests/spark
