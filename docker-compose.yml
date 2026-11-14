@@ -50,5 +50,25 @@ services:
       kafka:
         condition: service_healthy
 
+  # Stage 2 Spark (#59). Not started by `make up`: jobs run one-off with `docker compose run --rm spark ...`
+  spark:
+    build:
+      context: ./docker
+      dockerfile: spark.Dockerfile
+    image: fraud-platform-spark:4.2.1
+    profiles: ["spark"]
+    working_dir: /app
+    environment:
+      # Same name as the host code (.env.example), but the INTERNAL listener: Spark is inside Docker
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+    volumes:
+      - .:/app                            # the repo, so code edits need no rebuild
+      - spark-work:/opt/spark/work-dir    # jar cache + checkpoints, survives restarts
+    # No ports: `docker compose run` ignores them. The streaming job will publish the Spark UI itself.
+    depends_on:
+      kafka:
+        condition: service_healthy
+
 volumes:
   kafka-data:
+  spark-work:

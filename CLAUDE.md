@@ -4,7 +4,7 @@ Owner: Haripranay, a data analyst/engineer with 4 yrs of fintech fraud analytics
 Goal: an end-to-end streaming fraud pipeline plus an LLM explainer. $0 until the final AWS stage.
 
 ## Stack
-Python → Kafka (Docker, KRaft) → Spark Structured Streaming (local PySpark) → Snowflake + dbt → Airflow → LLM assistant → AWS
+Python → Kafka (Docker, KRaft) → Spark Structured Streaming (PySpark in Docker, #59) → Snowflake + dbt → Airflow → LLM assistant → AWS
 
 ## Stages
 1 generator + Kafka | 2 Spark scoring (rules, then XGBoost) | 3 Snowflake/dbt | 4 Airflow | 5 AI explainer | 6 AWS + README/diagram

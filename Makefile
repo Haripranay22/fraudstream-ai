@@ -1,4 +1,4 @@
-.PHONY: up down logs ps clean topics produce check test
+.PHONY: up down logs ps clean topics produce check test spark-build spark-smoke spark-test
 
 # On Windows, plain `bash` resolves to the WSL launcher (System32\bash.exe); use Git Bash instead
 ifeq ($(OS),Windows_NT)
@@ -35,3 +35,15 @@ check:     ## read both topics back and check them (1.14)
 
 test:      ## unit tests (no Kafka needed)
 	$(PY) -m pytest -q
+
+# ---- Stage 2: Spark runs in Docker (#59) ------------------------------------
+SPARK := docker compose run --rm spark
+
+spark-build: ## build the Spark image (once, and after docker/ changes)
+	docker compose build spark
+
+spark-smoke: ## Spark reads both topics as a batch and checks them
+	$(SPARK) spark-submit streaming/smoke_read.py
+
+spark-test:  ## Spark unit tests, inside the container
+	$(SPARK) python3 -m pytest -q -p no:cacheprovider tests/spark

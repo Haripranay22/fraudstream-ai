@@ -2,7 +2,7 @@
 
 Real-time card fraud detection: Kafka → Spark Structured Streaming → Snowflake/dbt → Airflow, with an LLM analyst that explains alerts using only SQL-verified numbers.
 
-Status: Stage 1 (generator + Kafka) done; Stage 2 (Spark scoring) next. See [ROADMAP.md](ROADMAP.md) and [PROGRESS.md](PROGRESS.md).
+Status: Stage 1 (generator + Kafka) done; Stage 2 (Spark scoring) in progress: Spark set up (runs in Docker), scoring not built yet. See [ROADMAP.md](ROADMAP.md) and [PROGRESS.md](PROGRESS.md).
 
 ## Stage 1: generator + Kafka
 
@@ -20,7 +20,14 @@ generator (simulated clock)          Kafka (KRaft, 1 broker, 3 partitions per to
 make up && make topics      # Kafka + Kafka UI (localhost:8080), 4 topics
 make produce                # 618,681 txns + 9,300 labels (or: python -m generator.producer, paced ~34 min at ~300 TPS)
 make check                  # counts, fraud rate per pattern, 7 checks; exit 0 = all pass
-make test                   # 103 unit tests (~1 min), no Kafka needed
+make test                   # 108 unit tests (~1.5 min), no Kafka needed
+```
+
+**Spark (Stage 2)** runs in Docker (no native Spark on Windows):
+```bash
+make spark-build            # once: Spark 4.2.1 image + Kafka connector config
+make spark-smoke            # Spark reads both topics as a batch: 7 checks
+make spark-test             # 36 Spark tests, inside the container
 ```
 
 **Delivery guarantees.** The producer uses `acks=all` and idempotence, so retries inside one run never duplicate a message. With one broker (replication factor 1), `acks=all` adds no durability locally; the setting is there for a real cluster. A producer restart resends everything with the same `txn_id`s, so delivery is at-least-once. Downstream dedupes on `txn_id` (the check does; Stage 2 will). The consumer commits only after a passing report, so a crash means a re-read, never a skip. Nothing here is exactly-once.
