@@ -343,7 +343,8 @@ def test_some_cards_arrive_out_of_order(ds):
 # Re-baselined after #55-#57 (42 days, splurge tail, card weights):
 #   declined 0.19 | online 0.05 | late 0.02 | away_from_home 0.09 | night 0.09
 #   amount>300 0.05 | amount>1000 0.09 | amount>2000 0.06
-#   spike-only, amount / category mean > t: t=5 0.51 | t=6 0.46 | t=8 0.39
+#   spike-only, amount / category mean > t: t=5 0.51 | t=6 0.46 | t=8 0.36
+#   spike-only, ratio > t AND spike category AND online: t=4 0.46 | t=5 0.53 | t=8 0.31 (#61)
 
 def _local_hour(ds, e):
     tr = ds.traffic
@@ -390,6 +391,21 @@ def test_spike_ratio_threshold_is_not_a_clean_split(ds, threshold):
     assert fp > 0, f"ratio>{threshold} has no legit hits: a fraud-only band"
     f1 = 2 * tp / (2 * tp + fp + len(spike) - tp)
     assert f1 < 0.6, f"ratio>{threshold} alone scores spike F1={f1:.2f}"
+
+
+@pytest.mark.parametrize("threshold", [4, 5, 6, 8])
+def test_spike_combined_rule_is_not_near_perfect(ds, cfg, threshold):
+    """Ratio + spike category + online is real signal for a model, but must not be a near-clean split (#61)."""
+    tr = ds.traffic
+    mccs = set(cfg["fraud"]["amount_spike"]["categories"])
+    spike = {l["txn_id"] for l in ds.labels if l["fraud_pattern"] == "amount_spike"}
+    hit = [e for e in ds.events
+           if e.txn["channel"] == "online" and e.txn["mcc"] in mccs
+           and e.txn["amount"] / tr.category_mean(e.txn["customer_id"], e.txn["mcc"]) > threshold]
+    tp = sum(e.txn["txn_id"] in spike for e in hit)
+    legit_hits = sum(1 for e in hit if not e.attack_id)
+    f1 = 2 * tp / (2 * tp + legit_hits + len(spike) - tp)
+    assert f1 < 0.7, f"ratio>{threshold} + category + online scores spike F1={f1:.2f}"
 
 
 def test_splurge_tail_bounds(ds, cfg):

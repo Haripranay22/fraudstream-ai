@@ -64,9 +64,14 @@ Stage 0 (setup) ✅
 | 56 | Attacks pick cards by the legit usage weights 0.6/0.3/0.1, both the victim card and per-merchant card-testing cards (Claude-recommended, pre-Stage 2) | Uniform picking put 17% of attacks on 3rd cards vs 3.6% of legit txns: a synthetic "rarely used card" leak. Now fraud 70/25/5% vs legit 74/22/4% |
 | 57 | 42 simulated days, 1k customers (Claude-recommended, pre-Stage 2) | ~3× the positives (164 spike, 160 travel txns) without skewing the split or thinning histories; room for a time-based train/test split. 185.6k txns; paced run ~101 min, use `--speed max` for loads |
 | 58 | Stage 2 notes accepted: explicit Spark `StructType` in `streaming/`; `event_time` from the payload, never the Kafka timestamp; corrupt-record column instead of a dead-letter topic for now; partition count frozen (pre-Stage 2) | Standard choices from the 1.17 review; none closes a later option |
+| 59 | Per-merchant card testing picks its merchant by the same popularity weights as legit traffic (Claude-recommended, pre-Stage 2) | Uniform picking over-represented quiet merchants: "low-traffic online merchant = fraud" was a generator artifact. Real testers pick weak-control merchants; Stage 2 learns merchant risk from trailing labels/declines, like issuers do |
+| 60 | Legit splurges stay home-only; documented as a known limitation, not changed (Claude-recommended, pre-Stage 2) | Spikes are home-only too (#32: attacks start at home), so "away + high ratio" never happens for either class: no leak. Cost: impossible-travel false alarms on big travel purchases are understated |
+| 61 | Anti-shortcut test for the combined spike rule (ratio > t AND spike category AND online): spike F1 must stay < 0.7 (Claude-recommended, pre-Stage 2) | A combination is legit signal for XGBoost; the test only stops it becoming a near-clean split. Seed 42 best: 0.53 at t=5 |
+| 62 | Stage 2 operating spec (Claude-decided at the owner's request; industry-typical assumptions, not one bank's policy). Actions: **decline** if precision ≥ 50% (FP:TP ≤ 1:1); **step-up** (OTP / 3-D Secure) if FP:TP ≤ 5:1; **review** (approve now, analyst case) up to capacity; else allow. Budget: all interventions ≤ 3% of txns (2× the synthetic 1.5% prevalence); review queue ≤ 1% of txns (~45 cases/day ≈ 1 analyst). Costs: missed fraud = amount + $15 ops; false decline $25; false step-up $2; review $5 per case. Primary metric: dollar-weighted recall at the 3% budget + total cost; F1 reference only | Issuers tune to dollars and analyst capacity, not F1. Tiers keep friction proportional to confidence. Budget is relative to prevalence because ours is ~10× real (#28) |
+| 63 | Our pipeline is the near-real-time (post-authorization) layer: Spark micro-batches decide in seconds, so `recommended_action` is recorded on `transactions.scored`, not enforced inline. Raw `status` stays the issuer's existing auth outcome (Claude-recommended, pre-Stage 2) | Real inline auth scoring must answer in ~50–100 ms (a low-latency service + online feature store). Spark seconds-level latency fits streaming features, cross-card campaign detection (card testing shape 2) and alerts. Claiming inline blocking would be a dishonest portfolio claim |
 
 ## Open decisions
-1.17 review items settled: #55 (spike vs splurge), #56 (card rank), #57 (thin positives), #58 (Stage 2 notes).
+1.17 review items settled: #55 (spike vs splurge), #56 (card rank), #57 (thin positives), #58 (Stage 2 notes). Follow-ups #59-#61. Stage 2 operating spec #62-#63 was Claude-decided at your request: review and own it before the rules spec.
 
 ## Setup gotchas
 - Docker Hub pulls failed with `EOF` when both images downloaded in parallel. Fix: `docker pull apache/kafka:4.0.0` on its own, then `make up`.
@@ -80,11 +85,11 @@ Stage 0 (setup) ✅
 transactions.raw · fraud.labels · transactions.scored · alerts
 
 ## Generator baselines (after #55-#57, seed 42)
-185.6k txns over 42 simulated days · fraud 1.50% (2,784 txns, 532 attacks) · late 1.9% · 83 legit trips
-Fraud txns by pattern: card_testing 1,284 · velocity_burst 1,176 · amount_spike 164 · impossible_travel 160
-Shortcut F1 (each field alone as a fraud rule): declined 0.19 · online 0.05 · late 0.02 · away_from_home 0.09 · night 0.09 · amount>300 0.05 · amount>1000 0.09 · amount>2000 0.06
-Spike-only F1, amount / category mean > t: t=5 0.51 · t=6 0.46 · t=8 0.39 (a legit hit at every threshold)
-Card rank share (1st/2nd/3rd card): legit 74/22/4% · fraud 70/25/5%
+185.6k txns over 42 simulated days · fraud 1.50% (2,787 txns, 531 attacks) · late 2.0% · 83 legit trips
+Fraud txns by pattern: card_testing 1,308 · velocity_burst 1,163 · amount_spike 168 · impossible_travel 148
+Shortcut F1 (each field alone as a fraud rule): declined 0.20 · online 0.05 · late 0.02 · away_from_home 0.09 · night 0.09 · amount>300 0.05 · amount>1000 0.08 · amount>2000 0.06
+Spike-only F1, amount / category mean > t: t=5 0.51 · t=6 0.46 · t=8 0.36 (a legit hit at every threshold); + spike category + online: best 0.53 (t=5)
+Card rank share (1st/2nd/3rd card): legit 74/22/4% · fraud 72/23/4%
 (1.09, 14 days: 60.6k txns · declined 0.14 · away 0.12 · amount>1000 0.11)
 Re-check after any generator change: a big jump means a look-alike broke (`tests/test_patterns.py` fails above 0.5).
 

@@ -18,9 +18,9 @@ generator (simulated clock)          Kafka (KRaft, 1 broker, 3 partitions per to
 **Run it**
 ```bash
 make up && make topics      # Kafka + Kafka UI (localhost:8080), 4 topics
-make produce                # expected 185,574 txns + 2,784 labels, 42 simulated days (generator count; not yet re-verified on Kafka) (or: python -m generator.producer, paced ~101 min)
+make produce                # expected 185,571 txns + 2,787 labels, 42 simulated days (generator count; not yet re-verified on Kafka) (or: python -m generator.producer, paced ~101 min)
 make check                  # counts, fraud rate per pattern, 7 checks; exit 0 = all pass
-make test                   # 105 unit tests, no Kafka needed
+make test                   # 109 unit tests, no Kafka needed
 ```
 
 **Delivery guarantees.** The producer uses `acks=all` and idempotence, so retries inside one run never duplicate a message. With one broker (replication factor 1), `acks=all` adds no durability locally; the setting is there for a real cluster. A producer restart resends everything with the same `txn_id`s, so delivery is at-least-once. Downstream dedupes on `txn_id` (the check does; Stage 2 will). The consumer commits only after a passing report, so a crash means a re-read, never a skip. Nothing here is exactly-once.
@@ -62,3 +62,5 @@ Legit traffic includes look-alikes for each pattern: rapid purchase sprees, real
 - No device, IP, account-takeover, recurring-payment, or merchant-compromise signals.
 - Patterns don't overlap yet (no hybrid attacks).
 - Labels are instant by default; a 1–30 day label delay exists in config but is off.
+- Legit splurges and amount spikes happen only at home, so big purchases while travelling (a classic false-decline source) are not simulated (#60).
+- Scoring is near-real-time (post-authorization, seconds); actions are recorded as `recommended_action`, not enforced inline (#63).

@@ -226,7 +226,7 @@ class Injector:
         pool = self.tr.online[self._category(c["probe_categories"])]
         if not pool:
             return []
-        m = self.rng.choice(pool)
+        m = self.tr.popular(pool)   # same popularity weights as legit traffic (#59)
         n = min(randint(self.rng, p["cards"]), len(self.tr.world.cards))
         cards: list[Card] = []
         while len(cards) < n:   # distinct cards, picked by usage weight (#56)
