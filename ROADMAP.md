@@ -38,7 +38,7 @@ Unticked WATCH tasks were skipped (optional, decision #54).
 Open Stage 1 review items settled (#55-#63). Operating spec (action tiers, budget, costs) = #62; near-real-time framing = #63.
 - [x] 2.01 SPEC → BUILD — Spark runtime (Docker, #64) + `make spark` + `streaming/smoke.py` (reads `transactions.raw` to the console). Done: all 185,571 rows read in 10 micro-batches
 - [ ] 2.02 WATCH (optional) — Sec 10 "Window Function"; Stock project: Spark batch + real-time lectures
-- [ ] 2.03 SPEC → BUILD — `streaming/ingest.py`: explicit `StructType`, JSON parse, corrupt-record column, `event_time` from the payload, watermark, dedupe on `txn_id` (#47, #58). Done: a double produce yields no duplicates
+- [x] 2.03 SPEC → BUILD — `streaming/ingest.py`: explicit `StructType`, JSON parse, corrupt-record column, `event_time` from the payload, watermark, dedupe on `txn_id` (#47, #58). Done: 185,571 rows = 185,571 unique txn_id; 16 Spark tests (`make spark-test`). Double-produce proof moves to 2.04
 - [ ] 2.04 BREAK — produce twice; an event later than the watermark; a malformed message. Log observations
 - [ ] 2.05 SPEC → BUILD — `streaming/rules.py`: my 4 rules (threshold, reason code, action tier per #62) + tests
 - [ ] 2.06 SPEC → BUILD — `score_stream.py` → `transactions.scored` + `alerts`: output schema, checkpoint, sink guarantees. Done: scored + alert records in Kafka UI

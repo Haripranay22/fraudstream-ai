@@ -53,12 +53,12 @@ services:
   # Spark 4.0 in Docker (#64): no Java/winutils on the host. Not started by `make up`;
   # each `make spark JOB=...` runs one spark-submit in a throwaway container.
   spark:
-    image: apache/spark:4.0.5-scala2.13-java17-python3-ubuntu
+    build: { context: docker, dockerfile: spark.Dockerfile }   # apache/spark:4.0.5 + pytest; context = docker/ only (no .env/data sent)
+    image: fraudstream-spark:4.0.5
     profiles: ["spark"]
     working_dir: /app
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092   # the internal listener (#11)
-      PYTHONPATH: /app                       # so jobs can import streaming/
     ports:
       - "4040:4040"   # Spark UI while a job runs
     volumes:

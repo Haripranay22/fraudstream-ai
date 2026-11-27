@@ -1,4 +1,4 @@
-.PHONY: up down logs ps clean topics produce check test spark
+.PHONY: up down logs ps clean topics produce check test spark spark-test
 
 # On Windows, plain `bash` resolves to the WSL launcher (System32\bash.exe); use Git Bash instead
 ifeq ($(OS),Windows_NT)
@@ -38,4 +38,7 @@ test:      ## unit tests (no Kafka needed)
 
 JOB ?= streaming/smoke.py
 spark:     ## run a Spark job in Docker, e.g. make spark JOB=streaming/smoke.py (Spark UI: localhost:4040)
-	docker compose run --rm --service-ports spark $(JOB) $(ARGS)
+	docker compose run --rm --build --service-ports spark $(JOB) $(ARGS)
+
+spark-test: ## Spark unit tests, inside the Spark container (no Kafka needed)
+	docker compose run --rm --build --no-deps --entrypoint python3 spark -m pytest -q tests/spark
