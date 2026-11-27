@@ -69,6 +69,7 @@ services:
       - --master=local[3]                    # 3 cores = 3 partitions read in parallel (#18)
       - --packages=org.apache.spark:spark-sql-kafka-0-10_2.13:4.0.5   # must match the Spark version
       - --conf=spark.jars.ivy=/opt/spark/work-dir/.ivy2
+      - --conf=spark.sql.shuffle.partitions=3  # #80: default 200 = 200 tiny state stores per batch; fixed per checkpoint
     depends_on:
       kafka:
         condition: service_healthy

@@ -23,6 +23,7 @@ make check                  # counts, fraud rate per pattern, 7 checks; exit 0 =
 make test                   # 109 unit tests, no Kafka needed
 make spark                  # Stage 2: Spark 4.0 in Docker reads transactions.raw (smoke job; Spark UI localhost:4040)
 make spark JOB=streaming/ingest.py   # parse + validate + dedupe -> data/ingest/, bad rows -> data/quarantine/
+make spark JOB=streaming/profiles.py # nightly customer/category spend profiles -> data/profiles/
 make spark-test             # Spark unit tests in the container
 ```
 

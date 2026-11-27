@@ -2,53 +2,14 @@
 
 from __future__ import annotations
 
-import json
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import Decimal
 
 import pytest
 
-pytest.importorskip("pyspark")
-
-from pyspark.sql import SparkSession  # noqa: E402
-from pyspark.sql import types as T  # noqa: E402
-
-from streaming.ingest import dedupe, invalid, parse, valid  # noqa: E402
-from streaming.schemas import RAW_FIELDS  # noqa: E402
-
-KAFKA_SCHEMA = T.StructType([
-    T.StructField("key", T.BinaryType()),
-    T.StructField("value", T.BinaryType()),
-    T.StructField("partition", T.IntegerType()),
-    T.StructField("offset", T.LongType()),
-    T.StructField("timestamp", T.TimestampType()),
-])
-ARRIVED = datetime(2026, 11, 27, 12, 0, tzinfo=timezone.utc)
-
-
-@pytest.fixture(scope="module")
-def spark():
-    s = (SparkSession.builder.master("local[1]").appName("test-ingest")
-         .config("spark.sql.session.timeZone", "UTC")
-         .config("spark.sql.shuffle.partitions", 1)
-         .config("spark.ui.enabled", False)
-         .getOrCreate())
-    s.sparkContext.setLogLevel("ERROR")
-    yield s
-    s.stop()
-
-
-def txn(txn_id="t1", event_time="2026-09-10T13:05:07.123Z", **over):
-    t = {"txn_id": txn_id, "card_id": "card_1", "customer_id": "cust_1", "merchant_id": "merch_1",
-         "mcc": "5411", "amount": 12.34, "currency": "USD", "channel": "in_store",
-         "lat": 40.7, "lon": -74.0, "status": "approved", "event_time": event_time}
-    t.update(over)
-    return t
-
-
-def kafka_row(value, key="card_1", offset=0):
-    body = value if isinstance(value, str) else json.dumps(value)
-    return (key.encode() if key is not None else None, body.encode(), 0, offset, ARRIVED)
+from streaming.ingest import dedupe, invalid, parse, valid
+from streaming.schemas import RAW_FIELDS
+from tests.spark.helpers import KAFKA_SCHEMA, kafka_row, txn
 
 
 def run_parse(spark, *rows):

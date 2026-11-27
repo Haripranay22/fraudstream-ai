@@ -2,7 +2,8 @@
 FROM apache/spark:4.0.5-scala2.13-java17-python3-ubuntu
 
 USER root
-RUN pip install --no-cache-dir pytest==8.4.2
+# pandas + pyarrow: applyInPandasWithState (2.05 stateful rules)
+RUN pip install --no-cache-dir pytest==8.4.2 numpy==1.26.4 pandas==2.2.3 pyarrow==17.0.0
 USER spark
 
 # pyspark ships inside the image (not pip): make it importable for plain `python3 -m pytest`.

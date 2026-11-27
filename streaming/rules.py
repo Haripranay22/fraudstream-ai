@@ -1,0 +1,152 @@
+"""2.05 rules on Spark: wraps the plain-Python logic in rules_core.py in stateful streaming.
+
+  score(txns, cust_profiles, pop_profiles)  -> one scored row per txn: features + reasons + action
+  merchant_alerts(txns)                     -> one alert per merchant under card testing (#78)
+
+`txns` = the clean, deduped stream from ingest.read_transactions() (watermark already set).
+Per-card state (recent txns, last in-store location, testing flag) lives in Spark's state store, keyed by card_id
+(applyInPandasWithState). The amount baseline comes from the nightly profile tables (profiles.py, #74 option B)
+through a stream-static join. 2.06 writes these streams to Kafka.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Iterator
+
+import pandas as pd
+from pyspark.sql import DataFrame
+from pyspark.sql import functions as F
+from pyspark.sql import types as T
+from pyspark.sql.streaming.state import GroupState, GroupStateTimeout
+
+from streaming.rules_core import (DEFAULT, RULES_VERSION, CardState, MerchantState, RuleConfig, amount_spike,
+                                  card_state_ttl_s, card_step, merchant_step, strongest)
+
+STATE_SCHEMA = T.StructType([T.StructField("json", T.StringType())])   # rules_core state, serialized
+
+FEATURE_FIELDS = [
+    T.StructField("baseline_mean", T.DoubleType()),       # amount spike baseline (customer or population)
+    T.StructField("amount_ratio", T.DoubleType()),
+    T.StructField("card_txns_10m", T.IntegerType()),
+    T.StructField("card_probes_10m", T.IntegerType()),
+    T.StructField("card_probe_declines_10m", T.IntegerType()),
+    T.StructField("travel_km", T.DoubleType()),            # from the card's previous in-store txn
+    T.StructField("travel_gap_s", T.DoubleType()),
+    T.StructField("travel_kmh", T.DoubleType()),           # null when both txns have the same event_time
+    T.StructField("reasons", T.ArrayType(T.StringType())),
+    T.StructField("action", T.StringType()),
+    T.StructField("rules_version", T.StringType()),
+]
+
+ALERT_SCHEMA = T.StructType([
+    T.StructField("merchant_id", T.StringType()),
+    T.StructField("event_time", T.TimestampType()),        # the probe that tipped it over
+    T.StructField("trigger_txn_id", T.StringType()),
+    T.StructField("distinct_cards", T.IntegerType()),
+    T.StructField("decline_share", T.DoubleType()),
+    T.StructField("card_ids", T.ArrayType(T.StringType())),
+    T.StructField("reason", T.StringType()),
+    T.StructField("action", T.StringType()),
+    T.StructField("rules_version", T.StringType()),
+])
+
+EPOCH = pd.Timestamp("1970-01-01")
+
+
+def _epoch_s(ts: pd.Series) -> pd.Series:
+    if getattr(ts.dt, "tz", None) is not None:
+        ts = ts.dt.tz_convert("UTC").dt.tz_localize(None)
+    return (ts - EPOCH).dt.total_seconds()
+
+
+def _num(x) -> float | None:
+    return None if x is None or (isinstance(x, float) and math.isnan(x)) else float(x)
+
+
+def _set_timeout(state: GroupState, newest_t: float, ttl_s: float) -> None:
+    """Expire the key's state ttl_s of event time after its newest txn (never before the current watermark)."""
+    state.setTimeoutTimestamp(max(int((newest_t + ttl_s) * 1000), state.getCurrentWatermarkMs() + 1))
+
+
+def with_profiles(txns: DataFrame, cust_profiles: DataFrame, pop_profiles: DataFrame) -> DataFrame:
+    """Stream-static join: the profile snapshot for the txn's own day (built from earlier days only)."""
+    return (txns.withColumn("as_of_date", F.to_date("event_time"))
+            .join(cust_profiles, ["as_of_date", "customer_id", "mcc"], "left")
+            .join(pop_profiles, ["as_of_date", "mcc"], "left"))
+
+
+def _card_fn(cfg: RuleConfig):
+    ttl = card_state_ttl_s(cfg)
+
+    def fn(key: tuple, pdfs: Iterator[pd.DataFrame], state: GroupState) -> Iterator[pd.DataFrame]:
+        if state.hasTimedOut:
+            state.remove()
+            return
+        pdf = pd.concat(list(pdfs), ignore_index=True)
+        st = CardState.from_json(state.get[0] if state.exists else None)
+        t = _epoch_s(pdf["event_time"])
+        events = [{"txn_id": r.txn_id, "t": float(ts), "amount": float(r.amount), "status": r.status,
+                   "channel": r.channel, "lat": _num(r.lat), "lon": _num(r.lon)}
+                  for r, ts in zip(pdf.itertuples(index=False), t)]
+        by_id = {r["txn_id"]: r for r in card_step(st, events, cfg)}
+
+        rows = []
+        for r in pdf.itertuples(index=False):
+            c = by_id[r.txn_id]
+            baseline, ratio, spike_hits = amount_spike(float(r.amount), r.channel, _num(r.cust_mean),
+                                                       None if pd.isna(r.cust_count) else int(r.cust_count),
+                                                       _num(r.pop_mean), cfg)
+            hits = c["hits"] + spike_hits
+            rows.append({"baseline_mean": baseline, "amount_ratio": ratio,
+                         "card_txns_10m": c["card_txns_10m"], "card_probes_10m": c["card_probes_10m"],
+                         "card_probe_declines_10m": c["card_probe_declines_10m"],
+                         "travel_km": c["travel_km"], "travel_gap_s": c["travel_gap_s"], "travel_kmh": c["travel_kmh"],
+                         "reasons": [code for code, _ in hits], "action": strongest([a for _, a in hits]),
+                         "rules_version": RULES_VERSION})
+        state.update((st.to_json(),))
+        newest = max([x["t"] for x in st.recent] + ([st.last_instore["t"]] if st.last_instore else []))
+        _set_timeout(state, newest, ttl)
+        yield pd.concat([pdf.reset_index(drop=True), pd.DataFrame(rows)], axis=1)
+
+    return fn
+
+
+def score(txns: DataFrame, cust_profiles: DataFrame, pop_profiles: DataFrame, cfg: RuleConfig = DEFAULT) -> DataFrame:
+    """Scored txns: every input column, the profile columns, the rule features, `reasons`, `action`."""
+    enriched = with_profiles(txns, cust_profiles, pop_profiles)
+    out_schema = T.StructType(enriched.schema.fields + FEATURE_FIELDS)
+    return enriched.groupBy("card_id").applyInPandasWithState(
+        _card_fn(cfg), out_schema, STATE_SCHEMA, "append", GroupStateTimeout.EventTimeTimeout)
+
+
+def _merchant_fn(cfg: RuleConfig):
+    keep = cfg.merchant_window_s + 3600
+
+    def fn(key: tuple, pdfs: Iterator[pd.DataFrame], state: GroupState) -> Iterator[pd.DataFrame]:
+        if state.hasTimedOut:
+            state.remove()
+            return
+        pdf = pd.concat(list(pdfs), ignore_index=True)
+        st = MerchantState.from_json(state.get[0] if state.exists else None)
+        t = _epoch_s(pdf["event_time"])
+        events = [{"txn_id": r.txn_id, "card_id": r.card_id, "t": float(ts), "status": r.status}
+                  for r, ts in zip(pdf.itertuples(index=False), t)]
+        alerts = merchant_step(key[0], st, events, cfg)
+        state.update((st.to_json(),))
+        _set_timeout(state, max(x["t"] for x in st.probes), keep)
+        if alerts:
+            out = pd.DataFrame(alerts)
+            out["event_time"] = EPOCH + pd.to_timedelta(out.pop("t"), unit="s")
+            out["rules_version"] = RULES_VERSION
+            yield out[[f.name for f in ALERT_SCHEMA.fields]]
+
+    return fn
+
+
+def merchant_alerts(txns: DataFrame, cfg: RuleConfig = DEFAULT) -> DataFrame:
+    """Card testing per merchant (#78): only probe-sized txns go into merchant state."""
+    probes = txns.where(F.col("amount") <= F.lit(cfg.probe_max_amount)).select(
+        "merchant_id", "card_id", "txn_id", "status", "event_time")
+    return probes.groupBy("merchant_id").applyInPandasWithState(
+        _merchant_fn(cfg), ALERT_SCHEMA, STATE_SCHEMA, "append", GroupStateTimeout.EventTimeTimeout)
