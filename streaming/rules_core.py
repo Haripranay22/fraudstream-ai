@@ -13,12 +13,14 @@ import math
 from dataclasses import dataclass, field
 
 RULES_VERSION = "rules-v1"   # written on every scored txn: which rule set made the decision (audit)
+STATE_VERSION = 1            # stored in each key's state JSON; a RuleConfig/RULES_VERSION change does NOT rewrite old state
+HALF_EARTH_KM = 20_000       # the farthest two points on Earth are ~20,000 km apart
 
 # Actions, weakest to strongest (#62). A txn's action = the strongest action of the rules it hit.
 ALLOW, REVIEW, STEP_UP, DECLINE = "allow", "review", "step_up", "decline"
 ACTION_RANK = {ALLOW: 0, REVIEW: 1, STEP_UP: 2, DECLINE: 3}
 
-# Reason codes (CLAUDE.md: every rule emits one)
+# Reason codes (CLAUDE.md: every rule emits one). Names carry the v1 thresholds: rename them if RuleConfig changes.
 VEL_5_IN_10M = "VEL_5_IN_10M"
 IMPOSSIBLE_TRAVEL = "IMPOSSIBLE_TRAVEL"
 AMOUNT_5X_NORM = "AMOUNT_5X_NORM"
@@ -38,7 +40,8 @@ class RuleConfig:
     # Amount spike (#76): amount / baseline mean; baseline = customer's category mean after N txns, else population
     spike_ratio: float = 5.0
     spike_min_history: int = 5
-    # Card testing per card (#77): small txns in a window, at least one declined; then the card stays flagged
+    # Card testing per card (#77): small txns in a window, at least one declined (decline); then the card is
+    # flagged: its later txns get a step-up for tested_flag_s
     probe_max_amount: float = 5.0
     probe_count: int = 3
     probe_window_s: float = 600
@@ -48,7 +51,7 @@ class RuleConfig:
     merchant_cards: int = 8
     merchant_window_s: float = 900
     merchant_min_decline_share: float = 0.5
-    # How long a card's recent txns stay in state (must exceed the windows + the 10-min watermark)
+    # How long recent txns stay in state (must exceed the windows + the 10-min watermark)
     recent_keep_s: float = 3600
 
 
@@ -88,14 +91,18 @@ def amount_spike(amount: float, channel: str, cust_mean: float | None, cust_coun
 class CardState:
     recent: list[dict] = field(default_factory=list)   # this card's txns from the last recent_keep_s
     last_instore: dict | None = None                    # latest in-store txn by event time, kept beyond `recent`
-    tested_until: float | None = None                   # card-testing flag (#77): decline until this time
+    tested_from: float | None = None                    # card-testing flag (#77): from the probe hit ...
+    tested_until: float | None = None                   # ... until 24 h later
 
     def to_json(self) -> str:
-        return json.dumps({"recent": self.recent, "last_instore": self.last_instore, "tested_until": self.tested_until})
+        return json.dumps({"v": STATE_VERSION, "recent": self.recent, "last_instore": self.last_instore,
+                           "tested_from": self.tested_from, "tested_until": self.tested_until})
 
     @classmethod
     def from_json(cls, s: str | None) -> CardState:
-        return cls(**json.loads(s)) if s else cls()
+        d = json.loads(s) if s else {}   # .get: a field added later reads as its default after a restart
+        return cls(recent=d.get("recent", []), last_instore=d.get("last_instore"),
+                   tested_from=d.get("tested_from"), tested_until=d.get("tested_until"))
 
 
 def _mini(e: dict) -> dict:
@@ -138,9 +145,10 @@ def card_step(state: CardState, events: list[dict], cfg: RuleConfig = DEFAULT) -
         declines = sum(x["status"] == "declined" for x in probes)
         if e["amount"] <= cfg.probe_max_amount and len(probes) >= cfg.probe_count and declines >= cfg.probe_min_declines:
             hits.append((CARD_TEST_PROBE, DECLINE))
+            state.tested_from = t if state.tested_from is None else min(state.tested_from, t)
             state.tested_until = max(state.tested_until or 0, t + cfg.tested_flag_s)
-        elif state.tested_until and t <= state.tested_until:
-            hits.append((CARD_TEST_FOLLOWUP, DECLINE))
+        elif state.tested_until and state.tested_from < t <= state.tested_until:   # never before the probe (out of order)
+            hits.append((CARD_TEST_FOLLOWUP, STEP_UP))   # #77: decline failed #62 (precision 0.21)
 
         out.append({"txn_id": e["txn_id"], "card_txns_10m": len(in_window), "card_probes_10m": len(probes),
                     "card_probe_declines_10m": declines, "travel_km": dist, "travel_gap_s": gap,
@@ -154,7 +162,7 @@ def card_step(state: CardState, events: list[dict], cfg: RuleConfig = DEFAULT) -
 def card_state_ttl_s(cfg: RuleConfig = DEFAULT) -> float:
     """Drop a card's state after this much event time without txns. Past 25 h even the fastest possible
     'impossible' trip (half the Earth, ~20,000 km at 900 km/h = 22 h) is possible, and the testing flag has expired."""
-    return max(cfg.tested_flag_s, 20_000 / cfg.travel_max_kmh * 3600) + 3600
+    return max(cfg.tested_flag_s, HALF_EARTH_KM / cfg.travel_max_kmh * 3600) + cfg.recent_keep_s
 
 
 # ---- per merchant: many cards probing one merchant (#78) ----------------------------------------------------
@@ -165,11 +173,17 @@ class MerchantState:
     alerted_until: float | None = None                  # one alert per merchant per window
 
     def to_json(self) -> str:
-        return json.dumps({"probes": self.probes, "alerted_until": self.alerted_until})
+        return json.dumps({"v": STATE_VERSION, "probes": self.probes, "alerted_until": self.alerted_until})
 
     @classmethod
     def from_json(cls, s: str | None) -> MerchantState:
-        return cls(**json.loads(s)) if s else cls()
+        d = json.loads(s) if s else {}
+        return cls(probes=d.get("probes", []), alerted_until=d.get("alerted_until"))
+
+
+def merchant_keep_s(cfg: RuleConfig = DEFAULT) -> float:
+    """Merchant probes stay this long (event time) after the newest one: the window + late-arrival margin."""
+    return cfg.merchant_window_s + cfg.recent_keep_s
 
 
 def merchant_step(merchant_id: str, state: MerchantState, events: list[dict], cfg: RuleConfig = DEFAULT) -> list[dict]:
@@ -188,5 +202,5 @@ def merchant_step(merchant_id: str, state: MerchantState, events: list[dict], cf
                            "card_ids": cards, "reason": CARD_TEST_MERCHANT, "action": REVIEW})
             state.alerted_until = t + cfg.merchant_window_s
     newest = max((x["t"] for x in state.probes), default=0)
-    state.probes = [x for x in state.probes if x["t"] >= newest - cfg.merchant_window_s - 600]
+    state.probes = [x for x in state.probes if x["t"] >= newest - merchant_keep_s(cfg)]
     return alerts

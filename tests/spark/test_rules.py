@@ -50,7 +50,7 @@ def profiles(spark):
 
 def run_stream(spark, tmp_path, df_fn, *batches):
     fs = FileStream(spark, tmp_path)
-    name = f"q{abs(hash(tmp_path)) % 10**8}"
+    name = f"q_{tmp_path.name}".replace("-", "_")
     q = (df_fn(dedupe(valid(parse(fs.stream())))).writeStream.format("memory").queryName(name)
          .outputMode("append").option("checkpointLocation", str(tmp_path / "ckpt")).start())
     try:
@@ -111,3 +111,21 @@ def test_merchant_alert_from_many_cards(spark, tmp_path):
     a = rows[0]
     assert a["merchant_id"] == "m_bad" and a["reason"] == CARD_TEST_MERCHANT and a["distinct_cards"] == 8
     assert a["trigger_txn_id"] == "p7" and len(a["card_ids"]) == 8 and a["action"] == "review"
+
+
+def test_card_state_expires_after_its_ttl(spark, tmp_path, profiles):
+    """A card idle for > 25 h of event time loses its state: its next txn starts fresh (no travel anchor)."""
+    rows = run_stream(spark, tmp_path, lambda s: score(s, *profiles),
+                      [txn("home", "2026-09-10T10:00:00.000Z")],
+                      [txn("other", "2026-09-11T12:00:00.000Z", card_id="card_2")],   # watermark passes home + 25 h
+                      [txn("tick", "2026-09-11T12:05:00.000Z", card_id="card_2")],    # next batch: timeout fires
+                      [txn("back", "2026-09-11T12:06:00.000Z", **LA)])
+    back = next(r for r in rows if r["txn_id"] == "back")
+    assert back["travel_gap_s"] is None and back["card_txns_10m"] == 1
+
+
+def test_baseline_source_is_visible(spark, tmp_path, profiles):
+    rows = run_stream(spark, tmp_path, lambda s: score(s, *profiles),
+                      [txn("known", at(0)), txn("cold", at(1), mcc="5732"), txn("other_day", "2026-09-11T10:00:00.000Z")])
+    got = {r["txn_id"]: r["baseline_source"] for r in rows}
+    assert got == {"known": "customer", "cold": None, "other_day": None}   # no snapshot -> spike rule is silent, visibly

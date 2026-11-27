@@ -28,7 +28,7 @@ def _daily(txns: DataFrame, keys: list[str]) -> DataFrame:
 def _as_of(daily: DataFrame, keys: list[str], days: DataFrame) -> DataFrame:
     """Every (keys, as_of_date) with the running sum/count of all days strictly before as_of_date."""
     grid = daily.select(*keys).distinct().crossJoin(days)
-    filled = grid.join(daily.withColumnRenamed("day", "as_of_date"), [*keys, "as_of_date"], "left").fillna(0)
+    filled = grid.join(daily.withColumnRenamed("day", "as_of_date"), [*keys, "as_of_date"], "left").fillna(0, ["day_sum", "day_count"])
     before = Window.partitionBy(*keys).orderBy("as_of_date").rowsBetween(Window.unboundedPreceding, -1)
     return (filled
             .withColumn("hist_sum", F.sum("day_sum").over(before))

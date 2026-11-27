@@ -6,7 +6,7 @@ import pytest
 
 from streaming.rules_core import (AMOUNT_5X_NORM, CARD_TEST_FOLLOWUP, CARD_TEST_MERCHANT, CARD_TEST_PROBE, DECLINE,
                                   IMPOSSIBLE_TRAVEL, REVIEW, STEP_UP, VEL_5_IN_10M, CardState, MerchantState,
-                                  amount_spike, card_state_ttl_s, card_step, merchant_step, strongest)
+                                  amount_spike, card_state_ttl_s, card_step, haversine_km, merchant_step, strongest)
 
 NY = (40.71, -74.01)
 LA = (34.05, -118.24)     # ~3,940 km from NY
@@ -96,7 +96,7 @@ def test_third_small_txn_with_a_decline_fires_and_flags_the_card():
     out = card_step(s := CardState(), probes)
     assert [codes(r) for r in out] == [[], [], [CARD_TEST_PROBE]]
     cashout = card_step(s, [ev("cash", 1800, 900.0, channel="online")])[0]           # 30 min later
-    assert cashout["hits"] == [(CARD_TEST_FOLLOWUP, DECLINE)]
+    assert cashout["hits"] == [(CARD_TEST_FOLLOWUP, STEP_UP)]
     after_flag = card_step(s, [ev("later", 120 + 24 * 3600 + 1, 40.0, channel="online")])[0]
     assert CARD_TEST_FOLLOWUP not in codes(after_flag)
 
@@ -176,3 +176,71 @@ def test_state_round_trips_through_json():
 
 def test_card_state_ttl_covers_the_longest_possible_trip_and_the_flag():
     assert card_state_ttl_s() >= 24 * 3600 and card_state_ttl_s() >= 20_000 / 900 * 3600
+
+
+# ---- review additions (2.05 pre-commit) -------------------------------------------
+
+def test_declined_txns_count_toward_velocity():
+    out = card_step(CardState(), [ev(f"t{i}", i * 60, status="declined", channel="online") for i in range(5)])
+    assert VEL_5_IN_10M in codes(out[-1])
+
+
+def test_late_txn_from_before_the_probe_is_not_a_followup():
+    s = CardState()
+    card_step(s, [ev("p1", 1000, 1.0, "declined", "online"), ev("p2", 1060, 1.0, channel="online"),
+                  ev("p3", 1120, 1.0, channel="online")])
+    late = card_step(s, [ev("late", 500, 40.0, channel="online")])[0]       # happened before the probes
+    assert CARD_TEST_FOLLOWUP not in codes(late)
+
+
+def test_probe_at_exactly_the_max_amount_counts():
+    out = card_step(CardState(), [ev("p1", 0, 5.0, "declined", "online"), ev("p2", 60, 5.0, channel="online"),
+                                  ev("p3", 120, 5.0, channel="online")])
+    assert CARD_TEST_PROBE in codes(out[-1])
+
+
+def test_a_second_probe_hit_extends_the_flag():
+    s = CardState()
+    probes = lambda t0: [ev(f"p{t0}{i}", t0 + i * 60, 1.0, "declined", "online") for i in range(3)]  # noqa: E731
+    card_step(s, probes(0))
+    card_step(s, probes(3600))
+    out = card_step(s, [ev("cash", 3600 + 24 * 3600, 90.0, channel="online")])[0]   # > 24 h after the 1st hit only
+    assert CARD_TEST_FOLLOWUP in codes(out)
+
+
+def test_travel_boundaries():
+    # exactly 500 km is enough; exactly 900 km/h is not "faster than a plane"
+    far = haversine_km(*NY, *LA)
+    gap = far / 900 * 3600
+    out = card_step(CardState(), [ev("home", 0), ev("far", gap, loc=LA)])
+    assert IMPOSSIBLE_TRAVEL not in codes(out[1])
+    out = card_step(CardState(), [ev("home", 0), ev("far", gap - 60, loc=LA)])
+    assert IMPOSSIBLE_TRAVEL in codes(out[1])
+
+
+def test_late_txn_uses_the_in_store_txn_before_it_not_after():
+    s = CardState()
+    card_step(s, [ev("home1", 0), ev("home2", 600)])                        # both NY
+    late = card_step(s, [ev("late_la", 300, loc=LA)])[0]                     # LA at 5 min, arrives last (within the watermark)
+    assert late["travel_gap_s"] == 300 and IMPOSSIBLE_TRAVEL in codes(late)
+    assert s.last_instore["txn_id"] == "home2"                               # an older txn never overwrites it
+
+
+def test_merchant_decline_share_boundary_and_distinct_cards():
+    half = [merchant_probe(i, i * 60, "declined" if i % 2 else "approved") for i in range(8)]   # exactly 50%
+    assert len(merchant_step("m", MerchantState(), half)) == 1
+    one_card = [{"txn_id": f"x{i}", "card_id": "same", "t": float(i * 30), "status": "declined"} for i in range(20)]
+    assert merchant_step("m", MerchantState(), one_card) == []               # many probes, one card: per-card rule's job
+
+
+def test_merchant_alerts_again_after_the_cooldown():
+    st = MerchantState()
+    first = [merchant_probe(i, i * 60, "declined") for i in range(8)]       # alert at t=420, cooldown to 1320
+    assert len(merchant_step("m", st, first)) == 1
+    again = [{"txn_id": f"y{i}", "card_id": f"other{i}", "t": float(1321 + i), "status": "declined"} for i in range(8)]
+    assert len(merchant_step("m", st, again)) == 1
+
+
+def test_state_json_tolerates_missing_fields():
+    assert CardState.from_json('{"recent": []}') == CardState()
+    assert MerchantState.from_json('{"v": 1}') == MerchantState()

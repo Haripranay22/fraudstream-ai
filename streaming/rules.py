@@ -11,7 +11,6 @@ through a stream-static join. 2.06 writes these streams to Kafka.
 
 from __future__ import annotations
 
-import math
 from typing import Iterator
 
 import pandas as pd
@@ -21,12 +20,13 @@ from pyspark.sql import types as T
 from pyspark.sql.streaming.state import GroupState, GroupStateTimeout
 
 from streaming.rules_core import (DEFAULT, RULES_VERSION, CardState, MerchantState, RuleConfig, amount_spike,
-                                  card_state_ttl_s, card_step, merchant_step, strongest)
+                                  card_state_ttl_s, card_step, merchant_keep_s, merchant_step, strongest)
 
 STATE_SCHEMA = T.StructType([T.StructField("json", T.StringType())])   # rules_core state, serialized
 
 FEATURE_FIELDS = [
-    T.StructField("baseline_mean", T.DoubleType()),       # amount spike baseline (customer or population)
+    T.StructField("baseline_source", T.StringType()),     # customer | population | null (no snapshot: spike rule silent)
+    T.StructField("baseline_mean", T.DoubleType()),       # amount spike baseline
     T.StructField("amount_ratio", T.DoubleType()),
     T.StructField("card_txns_10m", T.IntegerType()),
     T.StructField("card_probes_10m", T.IntegerType()),
@@ -61,7 +61,14 @@ def _epoch_s(ts: pd.Series) -> pd.Series:
 
 
 def _num(x) -> float | None:
-    return None if x is None or (isinstance(x, float) and math.isnan(x)) else float(x)
+    return None if x is None or pd.isna(x) else float(x)
+
+
+def _require_utc(df: DataFrame) -> None:
+    """Spark hands pandas naive timestamps in the session time zone; epoch + to_date below assume UTC."""
+    tz = df.sparkSession.conf.get("spark.sql.session.timeZone")
+    if tz not in ("UTC", "Etc/UTC", "GMT"):
+        raise RuntimeError(f"set spark.sql.session.timeZone=UTC (is {tz})")
 
 
 def _set_timeout(state: GroupState, newest_t: float, ttl_s: float) -> None:
@@ -94,17 +101,21 @@ def _card_fn(cfg: RuleConfig):
         rows = []
         for r in pdf.itertuples(index=False):
             c = by_id[r.txn_id]
+            cust_count = _num(r.cust_count)
             baseline, ratio, spike_hits = amount_spike(float(r.amount), r.channel, _num(r.cust_mean),
-                                                       None if pd.isna(r.cust_count) else int(r.cust_count),
+                                                       None if cust_count is None else int(cust_count),
                                                        _num(r.pop_mean), cfg)
+            source = (None if baseline is None else
+                      "customer" if (cust_count or 0) >= cfg.spike_min_history else "population")
             hits = c["hits"] + spike_hits
-            rows.append({"baseline_mean": baseline, "amount_ratio": ratio,
+            rows.append({"baseline_source": source, "baseline_mean": baseline, "amount_ratio": ratio,
                          "card_txns_10m": c["card_txns_10m"], "card_probes_10m": c["card_probes_10m"],
                          "card_probe_declines_10m": c["card_probe_declines_10m"],
                          "travel_km": c["travel_km"], "travel_gap_s": c["travel_gap_s"], "travel_kmh": c["travel_kmh"],
                          "reasons": [code for code, _ in hits], "action": strongest([a for _, a in hits]),
                          "rules_version": RULES_VERSION})
         state.update((st.to_json(),))
+        # st.recent is never empty here: card_step just appended this batch's txns
         newest = max([x["t"] for x in st.recent] + ([st.last_instore["t"]] if st.last_instore else []))
         _set_timeout(state, newest, ttl)
         yield pd.concat([pdf.reset_index(drop=True), pd.DataFrame(rows)], axis=1)
@@ -113,7 +124,10 @@ def _card_fn(cfg: RuleConfig):
 
 
 def score(txns: DataFrame, cust_profiles: DataFrame, pop_profiles: DataFrame, cfg: RuleConfig = DEFAULT) -> DataFrame:
-    """Scored txns: every input column, the profile columns, the rule features, `reasons`, `action`."""
+    """Scored txns: every input column, the profile columns, the rule features, `reasons`, `action`.
+    Needs the snapshot for the txn's own day: in production the nightly job writes tomorrow's before midnight.
+    The profile files are listed when the query starts: restart the query to pick up new snapshots."""
+    _require_utc(txns)
     enriched = with_profiles(txns, cust_profiles, pop_profiles)
     out_schema = T.StructType(enriched.schema.fields + FEATURE_FIELDS)
     return enriched.groupBy("card_id").applyInPandasWithState(
@@ -121,7 +135,7 @@ def score(txns: DataFrame, cust_profiles: DataFrame, pop_profiles: DataFrame, cf
 
 
 def _merchant_fn(cfg: RuleConfig):
-    keep = cfg.merchant_window_s + 3600
+    keep = merchant_keep_s(cfg)
 
     def fn(key: tuple, pdfs: Iterator[pd.DataFrame], state: GroupState) -> Iterator[pd.DataFrame]:
         if state.hasTimedOut:
@@ -146,6 +160,7 @@ def _merchant_fn(cfg: RuleConfig):
 
 def merchant_alerts(txns: DataFrame, cfg: RuleConfig = DEFAULT) -> DataFrame:
     """Card testing per merchant (#78): only probe-sized txns go into merchant state."""
+    _require_utc(txns)
     probes = txns.where(F.col("amount") <= F.lit(cfg.probe_max_amount)).select(
         "merchant_id", "card_id", "txn_id", "status", "event_time")
     return probes.groupBy("merchant_id").applyInPandasWithState(
