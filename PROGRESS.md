@@ -79,7 +79,7 @@ Stage 0 (setup) ✅ · Stage 1 (generator + Kafka) ✅
 | 71 | `event_time` more than 1 h after the Kafka record timestamp (producer send time, wall clock) → quarantined as `future_event_time` (Claude-decided from the streaming review, 2.03) | One far-future event_time would push the watermark ahead and silently drop every later row as too late. Replay event_times are in the simulated past, so real data never trips it. If `clock.start` is ever set in the future, raise the skew |
 
 ## Open decisions
-- **Location rule (2.03 review), yours.** An in-store txn with null `lat`/`lon` passes validation today (impossible travel can't use it). Quarantine it as `bad_value`, or keep it and let the rule skip it?
+- **Validation strictness (2.03 review), yours.** Today valid: in-store txn with null `lat`/`lon` (impossible travel can't use it), lat/lon out of range, empty `txn_id`, amount with >2 decimals (silently rounded: 12.345 → 12.35). Quarantine any of these, or keep and let rules skip? Also: NaN amount lands as `not_json`, >12 digits as `null_or_bad_type` (caught, misleading reason).
 - **Too-late rows (#66), yours before 2.06.** Options: (a) count only now + a batch backfill re-scores late txns from raw later (Stage 3/4: Snowflake + Airflow); (b) a second, stateless query scores every row without dedupe or windows (duplicate alerts possible); (c) a bigger watermark (#65) so fewer rows are late (more state, slower windows).
 1.17 review items settled: #55 (spike vs splurge), #56 (card rank), #57 (thin positives), #58 (Stage 2 notes). Follow-ups #59-#61. Stage 2 operating spec #62-#63 was Claude-decided at your request: review and own it before the rules spec.
 
@@ -141,4 +141,4 @@ Precision, recall, F1, dollar-weighted recall, FPR, p50/p95 alert latency — pe
 
 ## Next
 Stage 1 done (tag `stage-1`). Re-verified 2026-11-27 on the 42-day config: 185,571 raw + 2,787 labels, `make check` all PASS, 109 tests pass.
-Stage 2: 2.01 done (Spark in Docker). 2.03 done: `ingest.py` on the 42-day data → 185,571 rows, 185,571 unique, 0 quarantined, 0 too late (batches of 20k msgs ≈ 4.5 simulated days, so nothing falls behind a 10-min watermark: see 2.04). 16 Spark tests pass. Next: 2.04 BREAK, decide #66. Still yours: own #51-#53 and #62-#63.
+Stage 2: 2.01 done (Spark in Docker). 2.03 done: `ingest.py` on the 42-day data → 185,571 rows, 185,571 unique, 0 quarantined, 0 too late (batches of 20k msgs ≈ 4.5 simulated days, so nothing falls behind a 10-min watermark: see 2.04). 20 Spark tests pass. Next: 2.04 BREAK, decide #66 + validation strictness. Still yours: own #51-#53 and #62-#63.

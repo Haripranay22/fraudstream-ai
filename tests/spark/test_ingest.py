@@ -93,8 +93,8 @@ def test_invalid_messages_get_a_reason(spark, value, expected):
     assert error_of(spark, value) == expected
 
 
-def test_event_time_up_to_the_skew_is_valid(spark):
-    assert error_of(spark, txn(event_time="2026-11-27T12:59:59.000Z")) is None
+def test_event_time_exactly_at_the_skew_is_valid(spark):
+    assert error_of(spark, txn(event_time="2026-11-27T13:00:00.000Z")) is None   # send 12:00 + 1 h
 
 
 def test_key_must_equal_card_id(spark):
@@ -143,3 +143,25 @@ def test_stream_drops_duplicates_and_too_late_rows(spark, tmp_path):
         q.stop()
     assert got == ["t1", "t2", "t3"]
     assert dropped == 1
+
+
+def test_duplicate_with_a_different_event_time_is_dropped_while_in_state(spark, tmp_path):
+    """Dedupe is on txn_id alone: a second copy with another event_time is dropped while t1 is still in state."""
+    src = tmp_path / "src"
+    src.mkdir()
+    stream = parse(spark.readStream.schema(KAFKA_SCHEMA).option("maxFilesPerTrigger", 1).parquet(str(src)))
+    q = (dedupe(valid(stream)).writeStream.format("memory").queryName("deduped_et")
+         .outputMode("append").option("checkpointLocation", str(tmp_path / "ckpt")).start())
+    try:
+        for name, t in (("b1", txn("t1", "2026-09-10T10:00:00.000Z")),
+                        ("b2", txn("t1", "2026-09-10T10:05:00.000Z", amount=99.0))):   # watermark 09:50: not late
+            stage = tmp_path / f"stage_{name}"
+            spark.createDataFrame([kafka_row(t)], KAFKA_SCHEMA).coalesce(1).write.parquet(str(stage))
+            next(stage.glob("part-*.parquet")).rename(src / f"{name}.parquet")
+            q.processAllAvailable()
+        got = [(r["txn_id"], r["amount"]) for r in spark.sql("select txn_id, amount from deduped_et").collect()]
+        dropped = sum(op.numRowsDroppedByWatermark for p in q.recentProgress for op in p.stateOperators)
+    finally:
+        q.stop()
+    assert got == [("t1", Decimal("12.34"))]   # first copy wins
+    assert dropped == 0                          # dropped as a duplicate, not as too late
