@@ -53,7 +53,7 @@ categories:
 # Simulated clock (#31). Event times look like real days; the producer (1.11) replays them faster.
 clock:
   start: "2026-09-01T00:00:00Z"   # first simulated moment (UTC, #33)
-  days: 14                        # simulated history per run
+  days: 42                        # simulated history per run (#57: ~3x positives, room for a time split)
   speed: 600                      # 1 real second = 600 simulated seconds (10 min)
 
 # Normal customer behavior (Lean, #37). All of it is generator-only.
@@ -70,7 +70,10 @@ traffic:
   merchant_popularity_sigma: 0.8     # some merchants are much busier than others (#40)
   card_weights: [0.6, 0.3, 0.1]      # the primary card is used most
   decline_rate: 0.03                 # legit declines (#35)
-  splurge: { rate: 0.01, mult: { min: 2, max: 5 } }    # legit big purchases (#34)
+  splurge:                           # legit big purchases (#34)
+    rate: 0.01
+    mult: { min: 2, max: 5 }
+    tail: { share: 0.15, max: 8 }    # some splurges go 5-8x, overlapping spikes (#55)
   travel:                            # legit trips (#32)
     trip_prob_per_day: 0.0015        # x the customer's travel tendency
     tendency_sigma: 0.8

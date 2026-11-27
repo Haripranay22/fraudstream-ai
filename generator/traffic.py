@@ -159,6 +159,17 @@ class Traffic:
             travel_tendency=rng.lognormvariate(0, t["travel"]["tendency_sigma"]),
         )
 
+    def splurge_mult(self) -> float:
+        """Mostly 2-5x the category mean; a tail reaches into spike territory (#55)."""
+        s = self.t["splurge"]
+        if self.rng.random() < s["tail"]["share"]:
+            return self.rng.uniform(s["mult"]["max"], s["tail"]["max"])
+        return uniform(self.rng, s["mult"])
+
+    def card_weight(self, card: Card) -> float:
+        """How often the owner uses this card: same weights for legit traffic and attacks (#56)."""
+        return self.t["card_weights"][self.cards_of[card.customer_id].index(card)]
+
     def pick_card(self, customer_id: str) -> Card:
         cards = self.cards_of[customer_id]
         return self.rng.choices(cards, weights=self.t["card_weights"][:len(cards)])[0]
@@ -251,7 +262,7 @@ class Traffic:
         amount = self.normal_amount(cust.customer_id, mcc)
         kind = "normal" if city == cust.home_city else "travel"
         if kind == "normal" and self.rng.random() < self.t["splurge"]["rate"]:
-            amount = self.category_mean(cust.customer_id, mcc) * uniform(self.rng, self.t["splurge"]["mult"])
+            amount = self.category_mean(cust.customer_id, mcc) * self.splurge_mult()
             kind = "splurge"
         return self.make_event(self.pick_card(cust.customer_id), merchant, amount, ts, kind)
 
