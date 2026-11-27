@@ -1,0 +1,89 @@
+"""2.06 check: read transactions.scored + alerts back and check the output contract (make check-scored).
+
+No consumer group, nothing committed: it assigns every partition and reads from the start to the current end.
+At-least-once (#87): duplicates are counted and reported, not failed; the checks run on unique ids.
+Exit 0 = all checks pass.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from collections import Counter, defaultdict
+
+from streaming.schemas import (ALERT_FIELDS, ALERT_TYPES, LABEL_FIELDS, RAW_FIELDS, SCORED_FIELDS, TOPIC_ALERTS,
+                               TOPIC_RAW, TOPIC_SCORED)
+
+ACTIONS = ("allow", "review", "step_up", "decline")
+
+
+def read_topic(bootstrap: str, topic: str) -> list[tuple[int, str | None, dict]]:
+    from confluent_kafka import Consumer, TopicPartition
+
+    c = Consumer({"bootstrap.servers": bootstrap, "group.id": "scored-check-unused", "enable.auto.commit": False})
+    try:
+        parts = c.list_topics(topic, timeout=10).topics[topic].partitions
+        out = []
+        for p in parts:
+            low, high = c.get_watermark_offsets(TopicPartition(topic, p), timeout=10)
+            if high <= low:
+                continue
+            c.assign([TopicPartition(topic, p, low)])
+            while True:
+                msg = c.poll(5.0)
+                if msg is None:
+                    raise RuntimeError(f"{topic}[{p}] stalled before offset {high}")
+                if msg.error():
+                    continue
+                key = msg.key().decode() if msg.key() else None
+                out.append((p, key, json.loads(msg.value())))
+                if msg.offset() + 1 >= high:
+                    break
+        return out
+    finally:
+        c.close()
+
+
+def checks(raw: list, scored: list, alerts: list) -> list[tuple[str, bool, str]]:
+    raw_ids = {v["txn_id"] for _, _, v in raw}
+    by_txn = {v["txn_id"]: v for _, _, v in scored}
+    by_alert = {v["alert_id"]: v for _, _, v in alerts}
+    card_parts = defaultdict(set)
+    for p, k, _ in scored:
+        card_parts[k].add(p)
+    actions = Counter(v["action"] for v in by_txn.values())
+    txn_alerts = {a["txn_id"] for a in by_alert.values() if a["alert_type"] == "txn"}
+    non_allow = {t for t, v in by_txn.items() if v["action"] != "allow"}
+    leaked = set(LABEL_FIELDS) - set(RAW_FIELDS)
+    return [
+        ("every raw txn scored", by_txn.keys() == raw_ids, f"{len(by_txn):,} unique scored vs {len(raw_ids):,} raw"),
+        ("scored schema exact, no label fields",
+         all(tuple(v) == SCORED_FIELDS for v in by_txn.values()) and not any(leaked & set(v) for v in by_txn.values()), "ok"),
+        ("scored key = card_id", all(k == v["card_id"] for _, k, v in scored), "ok"),
+        ("each card on one partition", all(len(ps) == 1 for ps in card_parts.values()), "ok"),
+        ("actions valid", set(actions) <= set(ACTIONS), dict(actions)),
+        ("alert schema exact, known types",
+         all(tuple(a) == ALERT_FIELDS and a["alert_type"] in ALERT_TYPES for a in by_alert.values()), "ok"),
+        ("alert key = entity_id", all(k == a["entity_id"] for _, k, a in alerts), "ok"),
+        ("txn alerts = non-allow scored txns", txn_alerts == non_allow, f"{len(txn_alerts):,} vs {len(non_allow):,}"),
+    ]
+
+
+def main() -> int:
+    bootstrap = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
+    raw = read_topic(bootstrap, TOPIC_RAW)
+    scored = read_topic(bootstrap, TOPIC_SCORED)
+    alerts = read_topic(bootstrap, TOPIC_ALERTS)
+    types = Counter(a["alert_type"] for _, _, a in {a["alert_id"]: (0, 0, a) for _, _, a in alerts}.values())
+    print(f"{TOPIC_SCORED}: {len(scored):,} msgs ({len(scored) - len({v['txn_id'] for *_, v in scored}):,} duplicates)")
+    print(f"{TOPIC_ALERTS}: {len(alerts):,} msgs ({len(alerts) - len({v['alert_id'] for *_, v in alerts}):,} duplicates), "
+          f"by type {dict(types)}\n")
+    results = checks(raw, scored, alerts)
+    for name, ok, detail in results:
+        print(f"{'PASS' if ok else 'FAIL'}  {name}: {detail}")
+    return 0 if all(ok for _, ok, _ in results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

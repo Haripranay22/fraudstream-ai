@@ -1,4 +1,4 @@
-.PHONY: up down logs ps clean topics produce check test spark spark-test
+.PHONY: up down logs ps clean topics produce check test spark spark-test check-scored
 
 # On Windows, plain `bash` resolves to the WSL launcher (System32\bash.exe); use Git Bash instead
 ifeq ($(OS),Windows_NT)
@@ -32,6 +32,9 @@ produce:   ## replay the generated dataset into Kafka as fast as possible
 
 check:     ## read both topics back and check them (1.14)
 	$(PY) -m tests.consume_check
+
+check-scored: ## read transactions.scored + alerts back and check them (2.06)
+	$(PY) -m tests.scored_check
 
 test:      ## unit tests (no Kafka needed)
 	$(PY) -m pytest -q
