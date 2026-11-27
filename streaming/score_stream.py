@@ -31,6 +31,11 @@ from streaming.schemas import ALERT_FIELDS, SCORED_FIELDS, TOPIC_ALERTS, TOPIC_R
 JSON_OPTS = {"ignoreNullFields": "false",                         # stable schema: a field that doesn't apply is null
              "timestampFormat": "yyyy-MM-dd'T'HH:mm:ss.SSSX"}     # same ISO-8601 UTC "...Z" as the producer (#33)
 FOLLOW_TRIGGER = "5 seconds"
+TOPIC_CHECK_TIMEOUT_S = 15
+# Explicit, not left to client defaults (#87): idempotence stops broker-retry duplicates within one producer
+# session; task/batch retries can still re-send (at-least-once).
+SINK_OPTS = {"kafka.acks": "all", "kafka.enable.idempotence": "true",
+             "kafka.max.in.flight.requests.per.connection": "5"}
 
 
 def _kafka_records(df: DataFrame, key: Column, fields: tuple[str, ...]) -> DataFrame:
@@ -76,7 +81,7 @@ def kafka_topics(spark: SparkSession, bootstrap: str) -> set[str]:
     props.put("bootstrap.servers", bootstrap)
     admin = jvm.org.apache.kafka.clients.admin.AdminClient.create(props)
     try:
-        return set(admin.listTopics().names().get(15, jvm.java.util.concurrent.TimeUnit.SECONDS))
+        return set(admin.listTopics().names().get(TOPIC_CHECK_TIMEOUT_S, jvm.java.util.concurrent.TimeUnit.SECONDS))
     finally:
         admin.close()
 
@@ -90,10 +95,14 @@ class BatchWriter:
         self.by_action: dict[str, int] = {}
 
     def _write(self, records: DataFrame, topic: str) -> None:
-        records.write.format("kafka").option("kafka.bootstrap.servers", self.bootstrap).option("topic", topic).save()
+        (records.write.format("kafka").option("kafka.bootstrap.servers", self.bootstrap).options(**SINK_OPTS)
+         .option("topic", topic).save())
 
     def __call__(self, batch: DataFrame, batch_id: int) -> None:
-        batch = batch.withColumn("scored_at", F.current_timestamp()).persist()   # computed once, written twice
+        # persist (memory + disk): the stateful step runs once, both topics get the same rows and scored_at.
+        # A crash between the two writes = scored now, alerts on the retry (late, not lost); the retry re-sends
+        # scored with a NEW scored_at, so downstream keeps the first copy per txn_id (#87).
+        batch = batch.withColumn("scored_at", F.current_timestamp()).persist()
         try:
             counts = {r["action"]: r["count"] for r in batch.groupBy("action").count().collect()}
             if not counts:
@@ -131,7 +140,8 @@ def main() -> None:
     missing = {TOPIC_RAW, TOPIC_SCORED, TOPIC_ALERTS} - kafka_topics(spark, bootstrap)
     if missing:
         sys.exit(f"missing Kafka topics {sorted(missing)}: run `make topics`")
-    spark.streams.addListener(BatchReport())
+    report = BatchReport()
+    spark.streams.addListener(report)
 
     cust = spark.read.parquet(f"{args.profiles}/customer_category")
     pop = spark.read.parquet(f"{args.profiles}/category")
@@ -144,15 +154,25 @@ def main() -> None:
 
     clean2, _ = read_transactions(spark, max_offsets=args.max_offsets)   # own source + state: the merchant view
     q_merchant = (alert_records(merchant_alert_rows(merchant_alerts(clean2))).writeStream.queryName("merchant")
-                  .format("kafka").option("kafka.bootstrap.servers", bootstrap).option("topic", TOPIC_ALERTS)
+                  .format("kafka").option("kafka.bootstrap.servers", bootstrap).options(**SINK_OPTS)
+                  .option("topic", TOPIC_ALERTS)
                   .option("checkpointLocation", f"{args.checkpoint}/merchant").trigger(**trigger).start())
 
-    for q in (q_scored, q_merchant):
-        q.awaitTermination()
+    queries = (q_scored, q_merchant)
+    try:
+        while any(q.isActive for q in queries):   # surface a failure in either query at once
+            spark.streams.awaitAnyTermination()
+            spark.streams.resetTerminated()
+    finally:
+        for q in queries:
+            if q.isActive:
+                q.stop()
     dropped = sum(dropped_too_late(p) for p in q_scored.recentProgress)
     print(f"\nscored {writer.scored:,} txns -> {TOPIC_SCORED} | actions {dict(sorted(writer.by_action.items()))}")
     print(f"txn alerts -> {TOPIC_ALERTS}: {writer.scored - writer.by_action.get(ALLOW, 0):,} "
           f"(+ merchant alerts) | too late (dropped): {dropped:,}")
+    spark.streams.removeListener(report)   # else a last async progress event hits a closed Python side
+    spark.stop()
 
 
 if __name__ == "__main__":

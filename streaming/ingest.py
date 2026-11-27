@@ -179,7 +179,8 @@ def main() -> None:
              .config("spark.sql.streaming.numRecentProgressUpdates", 100000)   # keep every batch's progress for the totals
              .getOrCreate())
     spark.sparkContext.setLogLevel("WARN")
-    spark.streams.addListener(BatchReport())
+    report = BatchReport()
+    spark.streams.addListener(report)
 
     clean, bad = read_transactions(spark, max_offsets=args.max_offsets)
     trigger = {"processingTime": FOLLOW_TRIGGER} if args.follow else {"availableNow": True}
@@ -201,6 +202,8 @@ def main() -> None:
     print(f"too late (dropped by the watermark, this run): {dropped:,}")
     if os.path.exists(args.quarantine):
         spark.read.parquet(args.quarantine).groupBy("error").count().show()
+    spark.streams.removeListener(report)   # else a last async progress event hits a closed Python side
+    spark.stop()
 
 
 if __name__ == "__main__":

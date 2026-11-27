@@ -20,13 +20,15 @@ generator (simulated clock)          Kafka (KRaft, 1 broker, 3 partitions per to
 make up && make topics      # Kafka + Kafka UI (localhost:8080), 4 topics
 make produce                # 185,571 txns + 2,787 labels, 42 simulated days (or: python -m generator.producer, paced ~101 min)
 make check                  # counts, fraud rate per pattern, 7 checks; exit 0 = all pass
-make test                   # 141 host tests, no Kafka or Spark needed
+make test                   # 149 host tests, no Kafka or Spark needed
 make spark                  # Stage 2: Spark 4.0 in Docker reads transactions.raw (smoke job; Spark UI localhost:4040)
 make spark JOB=streaming/ingest.py   # parse + validate + dedupe -> data/ingest/, bad rows -> data/quarantine/
 make spark JOB=streaming/profiles.py # nightly customer/category spend profiles -> data/profiles/
-make spark-test             # 40 Spark tests in the container
+make spark JOB=streaming/score_stream.py # rules -> transactions.scored (every txn) + alerts
+make check-scored           # read scored + alerts back, 10 contract checks
+make spark-test             # 44 Spark tests in the container
 ```
-Stage 2 run order: `ingest.py` → `profiles.py` (needs `data/ingest/`) → scoring (2.06).
+Stage 2 run order: `ingest.py` → `profiles.py` (needs `data/ingest/`) → `score_stream.py` → `make check-scored`.
 
 **Delivery guarantees.** The producer uses `acks=all` and idempotence, so retries inside one run never duplicate a message. With one broker (replication factor 1), `acks=all` adds no durability locally; the setting is there for a real cluster. A producer restart resends everything with the same `txn_id`s, so delivery is at-least-once. Downstream dedupes on `txn_id` (the check does; Stage 2 will). The consumer commits only after a passing report, so a crash means a re-read, never a skip. Nothing here is exactly-once.
 

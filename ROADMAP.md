@@ -41,7 +41,7 @@ Open Stage 1 review items settled (#55-#63). Operating spec (action tiers, budge
 - [x] 2.03 SPEC → BUILD — `streaming/ingest.py`: explicit `StructType`, JSON parse, corrupt-record column, `event_time` from the payload, watermark, dedupe on `txn_id` (#47, #58). Done: 185,571 rows = 185,571 unique txn_id; 32 Spark tests (`make spark-test`). Double-produce proof moves to 2.04
 - [x] 2.04 BREAK — produce twice; an event later than the watermark; a malformed message. Log observations (run by Claude 2026-11-27 on request; your own re-run optional, see Break log)
 - [x] 2.05 SPEC → BUILD — `streaming/rules.py`: my 4 rules (threshold, reason code, action tier per #62) + tests. Done: rules_core (32 host tests) + rules/profiles (40 Spark tests incl. ingest); sanity run on 42 days (#74-#82)
-- [ ] 2.06 SPEC → BUILD — `score_stream.py` → `transactions.scored` + `alerts`: output schema, checkpoint, sink guarantees. Done: scored + alert records in Kafka UI
+- [x] 2.06 SPEC → BUILD — `score_stream.py` → `transactions.scored` + `alerts`: output schema, checkpoint, sink guarantees. Done: 185,571 scored + 1,760 alerts, `make check-scored` 10/10 PASS (#83-#87)
 - [ ] 2.07 BREAK — kill Spark mid-stream, restart from the checkpoint, check output duplicates
 - [ ] 2.08 SPEC → BUILD — rules evaluation vs `fraud.labels` with the #62 metric. Done: per-pattern report
 - [ ] 2.09 SPEC → BUILD — `ml/`: point-in-time features, time-based split, XGBoost
