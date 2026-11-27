@@ -90,6 +90,19 @@ Stage 0 (setup) ✅ · Stage 1 (generator + Kafka) ✅
 ## Open decisions
 1.17 review items settled: #55 (spike vs splurge), #56 (card rank), #57 (thin positives), #58 (Stage 2 notes). Follow-ups #59-#61. Stage 2 operating spec #62-#63 was Claude-decided at your request: review and own it before the rules spec.
 
+## Rules v1 sanity check (2.05, in-sample, seed 42, 42 days; not the 2.08 evaluation)
+Scored 185,571 txns in 141 s (3 shuffle partitions; > 8 min and unfinished with 200, #80). Interventions 1,696 = 0.91% of txns (budget 3%, #62). Fraud txns hit 901 / 2,787 (32%).
+| Reason | Hits | Fraud | Precision |
+|---|---|---|---|
+| VEL_5_IN_10M | 885 | 576 | 0.65 |
+| IMPOSSIBLE_TRAVEL | 102 | 91 | 0.89 |
+| AMOUNT_5X_NORM | 477 | 134 | 0.28 |
+| CARD_TEST_PROBE | 109 | 102 | 0.94 |
+| CARD_TEST_FOLLOWUP | 163 | 34 | **0.21** (decline needs ≥ 0.5) |
+
+Recall (txns / dollars): amount_spike 0.80 / 0.86 · impossible_travel 0.62 / 0.62 · velocity_burst 0.46 / 0.44 · card_testing 0.11 / 0.64 (per-merchant probes are caught by merchant alerts, not per txn: 64 alerts). By action: decline 374 (61% fraud) · step_up 1,142 (56%) · review 180 (22%, ~4 cases/day vs ~45 capacity).
+Why recall is capped: velocity fires from the 5th txn of a burst; impossible travel flags only the first far txn (the 2nd is compared with the 1st, same city).
+
 ## Setup gotchas
 - Docker Hub pulls failed with `EOF` when both images downloaded in parallel. Fix: `docker pull apache/kafka:4.0.0` on its own, then `make up`.
 - Git Bash rewrites `/opt/...` paths in `docker exec`. Use PowerShell, or prefix `MSYS_NO_PATHCONV=1`.
