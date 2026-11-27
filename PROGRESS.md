@@ -139,6 +139,21 @@ Precision, recall, F1, dollar-weighted recall, FPR, p50/p95 alert latency — pe
 - **What happened:** **152 of 200 cards (76%)** now land on a different partition. Scratch topic deleted afterwards; `transactions.raw` untouched.
 - **What I learned:** partition = `hash(key) % partition count`, so changing the count reshuffles almost every key, not just 1/4. Old events for a card stay on the old partition and new ones go to the new one, so per-card order across the change is gone. That's why partitions are chosen up front (#18). To grow later: a new topic + migration, not `--alter`.
 
+### 2.04 A: produced the dataset twice (run by Claude, 2026-11-27)
+- **What broke:** `make produce` a second time on top of the first load (371,142 raw msgs), then `ingest.py --reset` (batches of 20k).
+- **What happened:** clean = 185,571 rows, 185,571 unique. Batches 0–8: 0 too late. From batch 9 (where copy 2 starts) almost every row was too late: **185,533 dropped by the watermark, only 38 dropped as duplicates** (the last ~10 min of event time, still inside the watermark).
+- **What I learned:** a full replay re-sends *old* event_times. By the time copy 2 arrives, the watermark sits at the end of copy 1 (2026-10-12 23:49), so Spark discards copy 2 as too late before dedupe state is even checked. Same result as dedupe, different counter. Dedupe state only matters for duplicates that arrive close in event time (a retry, a short replay).
+
+### 2.04 B: paced replay, real lateness (run by Claude, 2026-11-27)
+- **What broke:** fresh topics, `ingest.py --follow` (5 s trigger), producer at `--speed 600` for 8 min: 12,086 txns ≈ 2.7 simulated days, ~50 simulated min per micro-batch.
+- **What happened:** 82 batches, **26 rows too late** (1 or 2 in a batch), clean = 12,060 = 12,086 − 26, no duplicates. The generator says this window had 238 late txns: 195 short (≤ 5 min), all kept; 43 long (30 min–3 h), of which 26 dropped and 17 survived. 0 were fraud (days 1–3 are the no-attack warm-up, #40).
+- **What I learned:** "too late" depends on how much event time one micro-batch covers, not only on the watermark. In 2.03 one 20k batch covered ~4.5 days, so the watermark (which moves *between* batches) never overtook a 3 h-late event: 0 dropped. Paced at 50 min per batch, about 60% of the long-late group drops. Also: a 5 s trigger wrote 239 tiny Parquet files for 12k rows: the file sink's small-files problem (compaction or a bigger trigger in production).
+
+### 2.04 C: bad messages (run by Claude, 2026-11-27, during B)
+- **What broke:** with B's job still running, 3 messages via `kafka-console-producer`: `card_x|not json`; a real txn plus `"fraud_pattern":"velocity_burst"`; a real txn with `event_time` 2030-01-01.
+- **What happened:** all 3 landed in `data/quarantine/` within one batch: `not_json`, `schema_mismatch`, `future_event_time`, each with key + offset. The watermark stayed at 2026-09-04 06:41 in the next batch, and clean got none of them.
+- **What I learned:** without #71 the 2030 event_time would have been valid, the watermark would jump to 2029-12-31 23:50, and every later real txn would be dropped as too late: one bad clock silently stops the pipeline. The exact key-set check stops a leaked label field at the door.
+
 ## Next
 Stage 1 done (tag `stage-1`). Re-verified 2026-11-27 on the 42-day config: 185,571 raw + 2,787 labels, `make check` all PASS, 109 tests pass.
-Stage 2: 2.01 done (Spark in Docker). 2.03 done: `ingest.py` on the 42-day data → 185,571 rows, 185,571 unique, 0 quarantined, 0 too late (batches of 20k msgs ≈ 4.5 simulated days, so nothing falls behind a 10-min watermark: see 2.04). 32 Spark tests pass. #66 settled by #72, validation by #73. Next: 2.04 BREAK. Still yours: own #51-#53 and #62-#63.
+Stage 2: 2.01 done (Spark in Docker). 2.03 done: `ingest.py` on the 42-day data → 185,571 rows, 185,571 unique, 0 quarantined, 0 too late (batches of 20k msgs ≈ 4.5 simulated days, so nothing falls behind a 10-min watermark: see 2.04). 32 Spark tests pass. #66 settled by #72, validation by #73. 2.04 BREAK done by Claude on request (Break log). Topics in this sandbox hold a partial paced run; on your machine `make clean` + `make produce` before 2.05/2.06. Next: 2.05 SPEC (rules). Still yours: own #51-#53 and #62-#63.
