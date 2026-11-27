@@ -1,4 +1,4 @@
-.PHONY: up down logs ps clean topics produce check test
+.PHONY: up down logs ps clean topics produce check test spark
 
 # On Windows, plain `bash` resolves to the WSL launcher (System32\bash.exe); use Git Bash instead
 ifeq ($(OS),Windows_NT)
@@ -21,8 +21,8 @@ logs:      ## follow Kafka logs
 ps:        ## container status
 	docker compose ps
 
-clean:     ## stop and DELETE all Kafka data
-	docker compose down -v
+clean:     ## stop and DELETE all Kafka data (+ Spark's Ivy cache)
+	docker compose --profile spark down -v
 
 topics:    ## create the 4 pipeline topics (safe to re-run)
 	$(BASH_EXE) scripts/create_topics.sh
@@ -35,3 +35,7 @@ check:     ## read both topics back and check them (1.14)
 
 test:      ## unit tests (no Kafka needed)
 	$(PY) -m pytest -q
+
+JOB ?= streaming/smoke.py
+spark:     ## run a Spark job in Docker, e.g. make spark JOB=streaming/smoke.py (Spark UI: localhost:4040)
+	docker compose run --rm --service-ports spark $(JOB) $(ARGS)

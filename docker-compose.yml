@@ -50,5 +50,29 @@ services:
       kafka:
         condition: service_healthy
 
+  # Spark 4.0 in Docker (#64): no Java/winutils on the host. Not started by `make up`;
+  # each `make spark JOB=...` runs one spark-submit in a throwaway container.
+  spark:
+    image: apache/spark:4.0.5-scala2.13-java17-python3-ubuntu
+    profiles: ["spark"]
+    working_dir: /app
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092   # the internal listener (#11)
+      PYTHONPATH: /app                       # so jobs can import streaming/
+    ports:
+      - "4040:4040"   # Spark UI while a job runs
+    volumes:
+      - .:/app                               # the repo: edit on the host, run in the container
+      - spark-work:/opt/spark/work-dir       # Ivy cache: the Kafka connector is downloaded once
+    entrypoint:
+      - /opt/spark/bin/spark-submit
+      - --master=local[3]                    # 3 cores = 3 partitions read in parallel (#18)
+      - --packages=org.apache.spark:spark-sql-kafka-0-10_2.13:4.0.5   # must match the Spark version
+      - --conf=spark.jars.ivy=/opt/spark/work-dir/.ivy2
+    depends_on:
+      kafka:
+        condition: service_healthy
+
 volumes:
   kafka-data:
+  spark-work:

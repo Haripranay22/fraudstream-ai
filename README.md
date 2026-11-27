@@ -18,14 +18,15 @@ generator (simulated clock)          Kafka (KRaft, 1 broker, 3 partitions per to
 **Run it**
 ```bash
 make up && make topics      # Kafka + Kafka UI (localhost:8080), 4 topics
-make produce                # expected 185,571 txns + 2,787 labels, 42 simulated days (generator count; not yet re-verified on Kafka) (or: python -m generator.producer, paced ~101 min)
+make produce                # 185,571 txns + 2,787 labels, 42 simulated days (or: python -m generator.producer, paced ~101 min)
 make check                  # counts, fraud rate per pattern, 7 checks; exit 0 = all pass
 make test                   # 109 unit tests, no Kafka needed
+make spark                  # Stage 2: Spark 4.0 in Docker reads transactions.raw (smoke job; Spark UI localhost:4040)
 ```
 
 **Delivery guarantees.** The producer uses `acks=all` and idempotence, so retries inside one run never duplicate a message. With one broker (replication factor 1), `acks=all` adds no durability locally; the setting is there for a real cluster. A producer restart resends everything with the same `txn_id`s, so delivery is at-least-once. Downstream dedupes on `txn_id` (the check does; Stage 2 will). The consumer commits only after a passing report, so a crash means a re-read, never a skip. Nothing here is exactly-once.
 
-**Verified at Stage 1** (seed 42, 14-day config, clean topics): 60,589 raw (20,613 / 18,734 / 21,242 per partition) + 910 labels, 1.50% fraud, every label joins its txn, every card stays on one partition.
+**Verified** (seed 42, 42-day config, clean topics, 2026-11-27): 185,571 raw + 2,787 labels, 1.50% fraud, all 7 checks pass. Spark smoke job read all 185,571 in 10 micro-batches. (Stage 1, 14-day config: 60,589 raw + 910 labels.)
 
 **Failure behavior** (break experiments, [PROGRESS.md](PROGRESS.md) → Break log):
 - (14-day runs) Broker down 31 s mid-produce: deliveries paused, then all 61,499 landed; 0 lost, 0 duplicates.

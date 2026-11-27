@@ -34,8 +34,20 @@ Unticked WATCH tasks were skipped (optional, decision #54).
 ## Stage 1.5 — Avro + Schema Registry
 - [ ] 1.5 (expand when started) — WATCH Sec 8 → add Schema Registry to compose → migrate producer/consumer JSON → Avro
 
-## Stage 2 — Spark scoring (expand when started; SPEC → BUILD)
-**First: decide the open Stage 1 review items (PROGRESS.md → Open decisions).** WATCH Sec 10 "Window Function"; Stock project: Spark batch + real-time lectures → dedupe on `txn_id` within the watermark (#47) → `streaming/rules.py` (my rule spec + reason codes) → `score_stream.py` → `transactions.scored` + `alerts` → `ml/` features, XGBoost, rules-vs-model eval → latency measurement
+## Stage 2 — Spark scoring
+Open Stage 1 review items settled (#55-#63). Operating spec (action tiers, budget, costs) = #62; near-real-time framing = #63.
+- [x] 2.01 SPEC → BUILD — Spark runtime (Docker, #64) + `make spark` + `streaming/smoke.py` (reads `transactions.raw` to the console). Done: all 185,571 rows read in 10 micro-batches
+- [ ] 2.02 WATCH (optional) — Sec 10 "Window Function"; Stock project: Spark batch + real-time lectures
+- [ ] 2.03 SPEC → BUILD — `streaming/ingest.py`: explicit `StructType`, JSON parse, corrupt-record column, `event_time` from the payload, watermark, dedupe on `txn_id` (#47, #58). Done: a double produce yields no duplicates
+- [ ] 2.04 BREAK — produce twice; an event later than the watermark; a malformed message. Log observations
+- [ ] 2.05 SPEC → BUILD — `streaming/rules.py`: my 4 rules (threshold, reason code, action tier per #62) + tests
+- [ ] 2.06 SPEC → BUILD — `score_stream.py` → `transactions.scored` + `alerts`: output schema, checkpoint, sink guarantees. Done: scored + alert records in Kafka UI
+- [ ] 2.07 BREAK — kill Spark mid-stream, restart from the checkpoint, check output duplicates
+- [ ] 2.08 SPEC → BUILD — rules evaluation vs `fraud.labels` with the #62 metric. Done: per-pattern report
+- [ ] 2.09 SPEC → BUILD — `ml/`: point-in-time features, time-based split, XGBoost
+- [ ] 2.10 SPEC → BUILD — rules vs XGBoost evaluation; model scoring in the stream
+- [ ] 2.11 SPEC → BUILD — latency (p50/p95 event_time → alert). Done: numbers in README
+- [ ] 2.12 QUIZ + design review — I walk through Stage 2; `git tag stage-2`
 
 ## Stage 3 — Snowflake + dbt (expand when started; SPEC → BUILD; start Snowflake trial here)
 WATCH Stock project: Snowflake incremental; Sec 9 Kafka Connect intro → decide on sink method → raw tables → dbt staging/intermediate/marts → metrics marts

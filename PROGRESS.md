@@ -1,7 +1,7 @@
 # Progress
 
-## Current stage: 1 — generator + Kafka
-Stage 0 (setup) ✅
+## Current stage: 2 — Spark scoring
+Stage 0 (setup) ✅ · Stage 1 (generator + Kafka) ✅
 
 ## Decisions
 | # | Decision | Why |
@@ -69,6 +69,7 @@ Stage 0 (setup) ✅
 | 61 | Anti-shortcut test for the combined spike rule (ratio > t AND spike category AND online): spike F1 must stay < 0.7 (Claude-recommended, pre-Stage 2) | A combination is legit signal for XGBoost; the test only stops it becoming a near-clean split. Seed 42 best: 0.53 at t=5 |
 | 62 | Stage 2 operating spec (Claude-decided at the owner's request; industry-typical assumptions, not one bank's policy). Actions: **decline** if precision ≥ 50% (FP:TP ≤ 1:1); **step-up** (OTP / 3-D Secure) if FP:TP ≤ 5:1; **review** (approve now, analyst case) up to capacity; else allow. Budget: all interventions ≤ 3% of txns (2× the synthetic 1.5% prevalence); review queue ≤ 1% of txns (~45 cases/day ≈ 1 analyst). Costs: missed fraud = amount + $15 ops; false decline $25; false step-up $2; review $5 per case. Primary metric: dollar-weighted recall at the 3% budget + total cost; F1 reference only | Issuers tune to dollars and analyst capacity, not F1. Tiers keep friction proportional to confidence. Budget is relative to prevalence because ours is ~10× real (#28) |
 | 63 | Our pipeline is the near-real-time (post-authorization) layer: Spark micro-batches decide in seconds, so `recommended_action` is recorded on `transactions.scored`, not enforced inline. Raw `status` stays the issuer's existing auth outcome (Claude-recommended, pre-Stage 2) | Real inline auth scoring must answer in ~50–100 ms (a low-latency service + online feature store). Spark seconds-level latency fits streaming features, cross-card campaign detection (card testing shape 2) and alerts. Claiming inline blocking would be a dishonest portfolio claim |
+| 64 | Spark 4.0.5 (Scala 2.13, Java 17) runs in Docker: compose service `spark` (profile, not started by `make up`), `make spark JOB=... ARGS=...` = one `spark-submit` in a throwaway container, `local[3]`, Kafka connector pinned to the same 4.0.5, Ivy cache in a named volume, repo mounted at `/app`, reads Kafka at `kafka:29092` (option A, owner's choice, 2.01) | No Java/winutils/`HADOOP_HOME` on Windows (the usual Spark-on-Windows failure); same container runs on Linux/AWS. Still local and $0 (#4). Cost: ~2 GB more Docker memory; jobs run via make, not plain python. Container Python is 3.10: `streaming/` code must stay 3.10-compatible |
 
 ## Open decisions
 1.17 review items settled: #55 (spike vs splurge), #56 (card rank), #57 (thin positives), #58 (Stage 2 notes). Follow-ups #59-#61. Stage 2 operating spec #62-#63 was Claude-decided at your request: review and own it before the rules spec.
@@ -79,6 +80,8 @@ Stage 0 (setup) ✅
 - `make topics` failed with `Bash/Service/0x80072747`: on Windows, plain `bash` is the WSL launcher (System32\bash.exe), not Git Bash. Fix: Makefile calls Git Bash by full path on Windows.
 - Kafka logs a few `ERROR ... DUPLICATE_BROKER_REGISTRATION / timed out` lines at startup — harmless race in combined mode; it registers seconds later.
 - On Windows, `.venv\Scripts\python.exe` is a launcher that starts the real Python as a child. Killing the launcher's PID leaves the child running. Use `taskkill /F /T /PID <pid>` (whole tree) to simulate a crash.
+- First `make spark` downloads the Kafka connector from Maven Central (~1 min, needs internet); later runs use the cache in volume `spark-work`. `make clean` deletes it.
+- Docker Desktop needs ~4 GB memory for Kafka + Spark (Settings → Resources).
 - Use the venv: `.venv\Scripts\python -m ...` (system Python has no `faker`). Run tests with `python -m pytest` from the repo root.
 
 ## Kafka topics
@@ -128,5 +131,5 @@ Precision, recall, F1, dollar-weighted recall, FPR, p50/p95 alert latency — pe
 - **What I learned:** partition = `hash(key) % partition count`, so changing the count reshuffles almost every key, not just 1/4. Old events for a card stay on the old partition and new ones go to the new one, so per-card order across the change is gone. That's why partitions are chosen up front (#18). To grow later: a new topic + migration, not `--alter`.
 
 ## Next
-Stage 1 done (tag `stage-1`). Verified 2026-11-02 on a clean Kafka: 60,589 raw (20,613 / 18,734 / 21,242 per partition) + 910 labels, `make check` all PASS, 99 tests pass (at the tag).
-Open decisions settled (#55-#58); topics hold 14-day data, so `make clean` + `make produce` before Stage 2 work. Still yours: review/own #51-#53, (optional) 1.06 / 1.16 quiz questions. Then Stage 2 → dedupe on `txn_id` + rules spec.
+Stage 1 done (tag `stage-1`). Re-verified 2026-11-27 on the 42-day config: 185,571 raw + 2,787 labels, `make check` all PASS, 109 tests pass.
+Stage 2: 2.01 done (Spark in Docker, smoke job reads all of `transactions.raw`). Next: 2.03 SPEC (ingest + dedupe). Still yours: own #51-#53 and #62-#63.
