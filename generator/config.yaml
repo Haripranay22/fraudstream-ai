@@ -73,7 +73,7 @@ traffic:
   splurge:                           # legit big purchases (#34)
     rate: 0.01
     mult: { min: 2, max: 5 }
-    tail: { share: 0.15, max: 8 }    # some splurges go 5-8x, overlapping spikes (#55)
+    tail: { share: 0.15, max: 12 }   # some splurges go 5-12x keep = amount_spike.mult.max, so no ratio is fraud-only (#55)
   travel:                            # legit trips (#32)
     trip_prob_per_day: 0.0015        # x the customer's travel tendency
     tendency_sigma: 0.8
@@ -100,7 +100,7 @@ fraud:
     gap_s: { min: 15, max: 90 }
     online_share: 0.8
     merchant_reuse: 0.2                   # chance a txn reuses a merchant already hit in this burst
-    amount_mult: { min: 1.0, max: 1.6 }   # x customer's category mean: high-normal, below splurge/spike
+    amount_mult: { min: 1.0, max: 1.6 }   # x customer's category mean: high-normal, below most splurges and all spikes
     categories: { "5815": 0.4, "5732": 0.35, "5311": 0.25 }
 
   impossible_travel:

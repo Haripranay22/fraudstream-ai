@@ -18,17 +18,17 @@ generator (simulated clock)          Kafka (KRaft, 1 broker, 3 partitions per to
 **Run it**
 ```bash
 make up && make topics      # Kafka + Kafka UI (localhost:8080), 4 topics
-make produce                # 60,589 txns + 910 labels (or: python -m generator.producer, paced ~34 min)
+make produce                # expected 185,574 txns + 2,784 labels, 42 simulated days (generator count; not yet re-verified on Kafka) (or: python -m generator.producer, paced ~101 min)
 make check                  # counts, fraud rate per pattern, 7 checks; exit 0 = all pass
-make test                   # 99 unit tests, no Kafka needed
+make test                   # 105 unit tests, no Kafka needed
 ```
 
 **Delivery guarantees.** The producer uses `acks=all` and idempotence, so retries inside one run never duplicate a message. With one broker (replication factor 1), `acks=all` adds no durability locally; the setting is there for a real cluster. A producer restart resends everything with the same `txn_id`s, so delivery is at-least-once. Downstream dedupes on `txn_id` (the check does; Stage 2 will). The consumer commits only after a passing report, so a crash means a re-read, never a skip. Nothing here is exactly-once.
 
-**Verified** (seed 42, clean topics): 60,589 raw (20,613 / 18,734 / 21,242 per partition) + 910 labels, 1.50% fraud, every label joins its txn, every card stays on one partition.
+**Verified at Stage 1** (seed 42, 14-day config, clean topics): 60,589 raw (20,613 / 18,734 / 21,242 per partition) + 910 labels, 1.50% fraud, every label joins its txn, every card stays on one partition.
 
 **Failure behavior** (break experiments, [PROGRESS.md](PROGRESS.md) → Break log):
-- Broker down 31 s mid-produce: deliveries paused, then all 61,499 landed; 0 lost, 0 duplicates.
+- (14-day runs) Broker down 31 s mid-produce: deliveries paused, then all 61,499 landed; 0 lost, 0 duplicates.
 - Laptop asleep > 5 min mid-produce: 15,256 messages timed out (counted, exit 1); re-running duplicated what had landed (108k raw for a 60.6k run), which the check dedupes.
 - Consumer killed before commit: offsets didn't move; the next run waited 42 s for the dead member's session to expire, then re-read everything.
 - 3 → 4 partitions: 76% of keys moved partition, so per-card order breaks. Partition counts are fixed up front.

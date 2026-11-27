@@ -340,8 +340,10 @@ def test_some_cards_arrive_out_of_order(ds):
 # ---- anti-shortcut: no single field identifies fraud -------------------------
 # Baseline F1 at seed 42, after #42 (attack timing blend). If a generator change pushes one
 # of these up a lot, a look-alike broke or a pattern became too easy:
-#   declined 0.14 | online 0.05 | late 0.02 | away_from_home 0.12 | night 0.08
-#   amount>300 0.07 | amount>1000 0.11 | amount>2000 0.05
+# Re-baselined after #55-#57 (42 days, splurge tail, card weights):
+#   declined 0.19 | online 0.05 | late 0.02 | away_from_home 0.09 | night 0.09
+#   amount>300 0.05 | amount>1000 0.09 | amount>2000 0.06
+#   spike-only, amount / category mean > t: t=5 0.51 | t=6 0.46 | t=8 0.39
 
 def _local_hour(ds, e):
     tr = ds.traffic
@@ -374,6 +376,47 @@ def test_shortcut_rule_is_far_from_perfect(ds, name):
     fn = sum(1 for e in ds.events if not rule(e) and e.attack_id)
     f1 = 2 * tp / (2 * tp + fp + fn)
     assert f1 < 0.5, f"{name} alone scores F1={f1:.2f}: the look-alikes are too weak"
+
+
+@pytest.mark.parametrize("threshold", [5, 6, 8, 10])   # 4 is below the base splurge max, so it proves nothing
+def test_spike_ratio_threshold_is_not_a_clean_split(ds, threshold):
+    """Legit splurges overlap spikes at every ratio, so no threshold is fraud-only (#55)."""
+    tr = ds.traffic
+    spike = {l["txn_id"] for l in ds.labels if l["fraud_pattern"] == "amount_spike"}
+    hit = [e for e in ds.events
+           if e.txn["amount"] / tr.category_mean(e.txn["customer_id"], e.txn["mcc"]) > threshold]
+    tp = sum(e.txn["txn_id"] in spike for e in hit)
+    fp = sum(1 for e in hit if not e.attack_id)
+    assert fp > 0, f"ratio>{threshold} has no legit hits: a fraud-only band"
+    f1 = 2 * tp / (2 * tp + fp + len(spike) - tp)
+    assert f1 < 0.6, f"ratio>{threshold} alone scores spike F1={f1:.2f}"
+
+
+def test_splurge_tail_bounds(ds, cfg):
+    """Splurges stay within 2x..tail.max, ~tail.share of them above the base max, and the tail reaches the spike max (#55)."""
+    s = cfg["traffic"]["splurge"]
+    assert s["tail"]["max"] >= cfg["fraud"]["amount_spike"]["mult"]["max"], "a fraud-only ratio band would reopen"
+    tr = ds.traffic
+    ratios = [e.txn["amount"] / tr.category_mean(e.txn["customer_id"], e.txn["mcc"])
+              for e in ds.events if e.kind == "splurge"]
+    assert ratios
+    assert all(s["mult"]["min"] - 0.01 <= r <= s["tail"]["max"] + 0.01 for r in ratios)
+    tail = sum(r > s["mult"]["max"] for r in ratios) / len(ratios)
+    assert abs(tail - s["tail"]["share"]) < 0.05, f"tail share {tail:.2f}"
+
+
+def test_attacked_cards_follow_usage_weights(ds):
+    """Fraud lands on a customer's 1st/2nd/3rd card about as often as legit traffic does (#56)."""
+    tr = ds.traffic
+    def rank(e):
+        return next(i for i, c in enumerate(tr.cards_of[e.txn["customer_id"]]) if c.card_id == e.txn["card_id"])
+    share = {}
+    for name, group in (("legit", [e for e in ds.events if not e.attack_id]),
+                        ("fraud", [e for e in ds.events if e.attack_id])):
+        c = Counter(rank(e) for e in group)
+        share[name] = [c[i] / len(group) for i in range(3)]
+    for i in range(3):
+        assert abs(share["fraud"][i] - share["legit"][i]) < 0.06, f"card rank {i + 1}: {share}"
 
 
 # ---- reproducibility ---------------------------------------------------------

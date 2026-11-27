@@ -227,13 +227,13 @@ class Injector:
         if not pool:
             return []
         m = self.rng.choice(pool)
-        n = randint(self.rng, p["cards"])
+        n = min(randint(self.rng, p["cards"]), len(self.tr.world.cards))
         cards: list[Card] = []
         while len(cards) < n:   # distinct cards, picked by usage weight (#56)
             card = self.rng.choices(self.tr.world.cards, weights=self.card_weights)[0]
             if card not in cards:
                 cards.append(card)
-        start = self._start(self.tr.customers[self.rng.choice(self.tr.world.cards).customer_id])  # the fraudster keeps some customer's hours
+        start = self._start(self.tr.customers[self.rng.choice(self.tr.world.cards).customer_id])  # the fraudster keeps some customer's hours (only sets the hour curve, so uniform is fine)
         window = timedelta(minutes=uniform(self.rng, p["window_min"]))
         times = sorted(start + window * self.rng.random() for _ in cards)
         decline_rate = uniform(self.rng, p["decline_rate"])
