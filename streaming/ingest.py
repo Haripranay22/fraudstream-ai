@@ -32,7 +32,9 @@ FOLLOW_TRIGGER = "5 seconds"                # --follow: one micro-batch every 5 
 TS_FORMAT = "yyyy-MM-dd'T'HH:mm:ss.SSSX"     # producer format: 2026-09-01T13:05:07.123Z (#33)
 CHANNELS = ("online", "in_store")
 STATUSES = ("approved", "declined")
-NULLABLE = ("lat", "lon")                   # null for online txns (#41)
+NULLABLE = ("lat", "lon")                   # null for online txns (#41); in-store must have both (#73)
+ID_FIELDS = ("txn_id", "card_id", "customer_id", "merchant_id", "mcc", "currency")   # must not be empty strings
+JSON_NUMBER = r"^-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$"
 
 # Explicit schema, no inference (#58). amount is Decimal: money in double drifts by cents when summed (#69).
 TXN_SCHEMA = T.StructType([
@@ -57,19 +59,30 @@ if tuple(f.name for f in TXN_SCHEMA) != RAW_FIELDS:
 KAFKA_COLS = ("partition", "offset", "kafka_ts")
 
 
+def _any(conds: list[Column]) -> Column:
+    return reduce(lambda a, b: a | b, conds)
+
+
 def _error(c: dict[str, Column], keys: Column, kafka_key: Column, kafka_ts: Column) -> Column:
-    """Why a message is invalid, or null if it is valid. The first failing check wins."""
+    """Why a message is invalid, or null if it is valid. The first failing check wins.
+    Invalid JSON (incl. NaN/Infinity, which JSON doesn't allow) is `not_json`."""
     expected = F.array_sort(F.array(*[F.lit(f) for f in RAW_FIELDS]))
-    any_required_null = reduce(lambda a, b: a | b,
-                               [c[f].isNull() for f in RAW_FIELDS if f not in NULLABLE and f != "event_time"])
+    any_required_null = _any([c[f].isNull() for f in RAW_FIELDS if f not in NULLABLE and f != "event_time"])
+    amount_is_number = c["amount_text"].rlike(JSON_NUMBER)
+    bad_location = (((c["channel"] == "in_store") & (c["lat"].isNull() | c["lon"].isNull()))
+                    | ~c["lat"].between(-90, 90) | ~c["lon"].between(-180, 180))   # null lat/lon: between -> null, not true
     return (F.when(keys.isNull(), "not_json")
              .when(F.array_sort(keys) != expected, "schema_mismatch")      # extra or missing field, e.g. a leaked label
+             .when(amount_is_number & c["amount"].isNull(), "bad_value")    # a number too big for Decimal(12,2) (#73)
              .when(c["event_time_str"].isNull() | any_required_null, "null_or_bad_type")
              .when(c["event_time"].isNull(), "bad_event_time")
              # one far-future event_time would push the watermark ahead and drop every later row as too late (#71)
              .when(c["event_time"] > kafka_ts + F.expr(f"INTERVAL {MAX_FUTURE_SKEW}"), "future_event_time")
              .when(~c["channel"].isin(*CHANNELS) | ~c["status"].isin(*STATUSES), "bad_value")
              .when(c["amount"] <= 0, "bad_value")
+             .when(c["amount_text"].rlike(r"\.[0-9]{3,}"), "bad_value")     # fractional cents: Decimal would round silently (#73)
+             .when(_any([F.trim(c[f]) == "" for f in ID_FIELDS]), "bad_value")
+             .when(bad_location, "bad_value")                               # impossible travel needs in-store locations (#73)
              .when(~kafka_key.eqNullSafe(c["card_id"]), "key_mismatch"))  # partitioning relies on key = card_id (#18)
 
 
@@ -80,6 +93,7 @@ def parse(raw: DataFrame) -> DataFrame:
     t = F.from_json(value, TXN_SCHEMA)          # PERMISSIVE: a bad field becomes null instead of failing the job
     c = {f: t[f] for f in RAW_FIELDS}
     c["event_time_str"] = t["event_time"]
+    c["amount_text"] = F.get_json_object(value, "$.amount")   # the amount as sent, before Decimal rounding
     c["event_time"] = F.try_to_timestamp(t["event_time"], F.lit(TS_FORMAT))   # try_: null instead of an ANSI error
     return raw.select(
         *[c[f].alias(f) for f in RAW_FIELDS],

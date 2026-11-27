@@ -74,6 +74,11 @@ def test_online_txn_with_null_location_is_valid(spark):
     assert error_of(spark, txn(channel="online", lat=None, lon=None)) is None
 
 
+@pytest.mark.parametrize("amount", [0.01, 5, 12.3, 2999.99])
+def test_amounts_with_up_to_2_decimals_are_valid(spark, amount):
+    assert error_of(spark, txn(amount=amount)) is None
+
+
 @pytest.mark.parametrize("value, expected", [
     ("not json at all", "not_json"),
     ("[1, 2, 3]", "not_json"),                                    # JSON, but not an object
@@ -88,6 +93,14 @@ def test_online_txn_with_null_location_is_valid(spark):
     (txn(status="pending"), "bad_value"),
     (txn(amount=0), "bad_value"),
     (txn(amount=-5), "bad_value"),
+    (txn(amount=12.345), "bad_value"),                            # fractional cents, not rounded (#73)
+    (txn(amount=99999999999999.99), "bad_value"),                 # too big for Decimal(12,2)
+    (txn(amount=float("nan")), "not_json"),                       # json.dumps writes NaN: not valid JSON
+    (txn(txn_id=""), "bad_value"),
+    (txn(merchant_id="  "), "bad_value"),
+    (txn(lat=None), "bad_value"),                                 # in-store needs a location
+    (txn(lat=999.0), "bad_value"),
+    (txn(lon=-181.0), "bad_value"),
 ])
 def test_invalid_messages_get_a_reason(spark, value, expected):
     assert error_of(spark, value) == expected
