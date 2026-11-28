@@ -62,3 +62,8 @@ def test_spec_check_flags_a_low_precision_decline():
 def test_split_bounds():
     df = frame([row("a", day=28), row("b", day=29), row("c", day=42), row("d", day=43)])
     assert in_split(df, TEST)["txn_id"].tolist() == ["b", "c"]
+
+
+def test_a_step_up_lets_20_percent_of_the_loss_through():
+    df = prepare(frame([row("f", "step_up", 85.0, pattern="velocity_burst", attack="V")]), pd.DataFrame())
+    assert cost(df, 0)["missed_fraud"] == pytest.approx(0.2 * 100.0)   # (85 + 15) x 20% (#93)

@@ -123,6 +123,7 @@ def main() -> None:
     ap.add_argument("--max-offsets", type=int, default=20000, help="max Kafka messages per micro-batch")
     ap.add_argument("--profiles", default="data/profiles")
     ap.add_argument("--checkpoint", default="checkpoints/score")
+    ap.add_argument("--model", default="data/models/xgb-v1", help="shadow model (#95); scored without it if missing")
     args = ap.parse_args()
 
     bootstrap = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "kafka:29092")
@@ -149,7 +150,9 @@ def main() -> None:
 
     writer = BatchWriter(bootstrap)
     clean, _ = read_transactions(spark, max_offsets=args.max_offsets)
-    q_scored = (score(clean, cust, pop).writeStream.queryName("scored").foreachBatch(writer)
+    model = os.path.abspath(args.model) if os.path.exists(f"{args.model}.json") else None
+    print(f"shadow model: {model or 'none (model_score = null)'}")
+    q_scored = (score(clean, cust, pop, model_path=model).writeStream.queryName("scored").foreachBatch(writer)
                 .option("checkpointLocation", f"{args.checkpoint}/scored").trigger(**trigger).start())
 
     clean2, _ = read_transactions(spark, max_offsets=args.max_offsets)   # own source + state: the merchant view

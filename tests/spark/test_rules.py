@@ -129,3 +129,34 @@ def test_baseline_source_is_visible(spark, tmp_path, profiles):
                       [txn("known", at(0)), txn("cold", at(1), mcc="5732"), txn("other_day", "2026-09-11T10:00:00.000Z")])
     got = {r["txn_id"]: r["baseline_source"] for r in rows}
     assert got == {"known": "customer", "cold": None, "other_day": None}   # no snapshot -> spike rule is silent, visibly
+
+
+def test_shadow_model_score_matches_offline_prediction(spark, tmp_path, profiles):
+    """The stream's model_score = the same featurize() + booster offline (#91, #95): no train/serve skew."""
+    import json as _json
+
+    import numpy as np
+    import pandas as pd
+    import xgboost as xgb
+
+    from ml.features import FEATURES, featurize
+
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame(rng.random((200, len(FEATURES))), columns=list(FEATURES))
+    booster = xgb.train({"objective": "binary:logistic", "max_depth": 2}, xgb.DMatrix(X, label=rng.integers(0, 2, 200)), 5)
+    path = str(tmp_path / "m")
+    booster.save_model(f"{path}.json")
+    _json.dump({"model_version": "test-v0", "best_iteration": 4}, open(f"{path}.meta.json", "w"))
+
+    rows = run_stream(spark, tmp_path, lambda s: score(s, *profiles, model_path=path),
+                      [txn("a", at(0)), txn("b", at(1), amount=300.0, channel="online", lat=None, lon=None)])
+    got = pd.DataFrame([r.asDict() for r in rows]).sort_values("txn_id").reset_index(drop=True)
+    offline = booster.predict(xgb.DMatrix(featurize(got), feature_names=list(FEATURES)), iteration_range=(0, 5))
+    assert got["model_version"].tolist() == ["test-v0", "test-v0"]
+    assert np.allclose(got["model_score"].to_numpy(dtype=float), offline, atol=1e-6)
+    assert got["action"].tolist() == ["allow", "step_up"]          # the model never changes the action
+
+
+def test_without_a_model_the_score_is_null(spark, tmp_path, profiles):
+    rows = run_stream(spark, tmp_path, lambda s: score(s, *profiles), [txn("a", at(0))])
+    assert rows[0]["model_score"] is None and rows[0]["model_version"] is None

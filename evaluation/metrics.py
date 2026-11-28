@@ -23,6 +23,7 @@ COST_MISSED_OPS = 15.0         # missed fraud = amount + $15
 COST_FALSE_DECLINE = 25.0
 COST_FALSE_STEP_UP = 2.0
 COST_REVIEW_CASE = 5.0         # every review case, fraud or not (txn reviews + merchant alerts)
+STEP_UP_STOP_RATE = 0.8        # #93 (assumption): a one-time code stops 80% of fraud; 20% get through (SIM swap, phished code)
 MERCHANT_WINDOW = pd.Timedelta(minutes=15)   # a merchant alert covers the probes of the 15 min before it (#78)
 
 
@@ -95,7 +96,10 @@ def per_action(df: pd.DataFrame) -> pd.DataFrame:
 
 def cost(df: pd.DataFrame, merchant_alert_count: int) -> dict[str, float]:
     f, legit = df[df["fraud"]], df[~df["fraud"]]
-    missed = f.loc[~f["caught"], "amount"].sum() + COST_MISSED_OPS * (~f["caught"]).sum()
+    loss = f["amount"] + COST_MISSED_OPS
+    through = (~f["caught"]).astype(float)
+    through[f["caught"] & (f["action"] == STEP_UP) & ~f["by_merchant_alert"]] = 1 - STEP_UP_STOP_RATE
+    missed = float((loss * through).sum())
     friction = (COST_FALSE_DECLINE * (legit["action"] == DECLINE).sum()
                 + COST_FALSE_STEP_UP * (legit["action"] == STEP_UP).sum())
     review = COST_REVIEW_CASE * ((df["action"] == REVIEW).sum() + merchant_alert_count)

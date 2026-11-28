@@ -20,12 +20,13 @@ PATTERNS = ("velocity_burst", "impossible_travel", "amount_spike", "card_testing
 
 # transactions.scored, key = card_id (2.06, #83). Every clean txn, allow included: the decision record.
 # Features are the numbers the explainer may quote (Stage 5). kafka_ts = when the raw message reached Kafka,
-# scored_at = when Spark scored it (latency, 2.11). Nothing here comes from fraud.labels.
+# scored_at = when Spark scored it (latency, 2.11). model_score/model_version = the XGBoost shadow score (#95),
+# null without a model; it never changes `action`. Nothing here comes from fraud.labels.
 SCORED_FIELDS = RAW_FIELDS + (
     "baseline_source", "baseline_mean", "amount_ratio",
     "card_txns_10m", "card_probes_10m", "card_probe_declines_10m",
     "travel_km", "travel_gap_s", "travel_kmh",
-    "reasons", "action", "rules_version", "kafka_ts", "scored_at")
+    "reasons", "action", "rules_version", "model_score", "model_version", "kafka_ts", "scored_at")
 
 # alerts, key = entity_id (card_id for txn alerts, merchant_id for merchant alerts) (2.06, #84).
 # alert_id is deterministic, so a re-sent alert after a restart can be deduped downstream.

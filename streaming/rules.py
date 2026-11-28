@@ -37,6 +37,8 @@ FEATURE_FIELDS = [
     T.StructField("reasons", T.ArrayType(T.StringType())),
     T.StructField("action", T.StringType()),
     T.StructField("rules_version", T.StringType()),
+    T.StructField("model_score", T.DoubleType()),          # shadow mode (#95): logged, never changes `action`
+    T.StructField("model_version", T.StringType()),
 ]
 
 ALERT_SCHEMA = T.StructType([
@@ -83,8 +85,31 @@ def with_profiles(txns: DataFrame, cust_profiles: DataFrame, pop_profiles: DataF
             .join(pop_profiles, ["as_of_date", "mcc"], "left"))
 
 
-def _card_fn(cfg: RuleConfig):
+class ShadowModel:
+    """XGBoost loaded lazily, once per Python worker (#95). Same featurize() as training (#91)."""
+
+    def __init__(self, path: str):
+        self.path, self.booster, self.meta = path, None, None
+
+    def predict(self, rows: pd.DataFrame) -> tuple[pd.Series, str]:
+        import json
+
+        import xgboost as xgb
+
+        from ml.features import FEATURES, featurize
+        if self.booster is None:
+            self.meta = json.load(open(f"{self.path}.meta.json"))
+            self.booster = xgb.Booster()
+            self.booster.load_model(f"{self.path}.json")
+            self.booster.set_param({"nthread": 1})   # one thread per pandas worker: Spark already runs 3 in parallel
+        dm = xgb.DMatrix(featurize(rows), feature_names=list(FEATURES))
+        p = self.booster.predict(dm, iteration_range=(0, self.meta["best_iteration"] + 1))
+        return pd.Series(p, index=rows.index, dtype=float), self.meta["model_version"]
+
+
+def _card_fn(cfg: RuleConfig, model_path: str | None = None):
     ttl = card_state_ttl_s(cfg)
+    model = ShadowModel(model_path) if model_path else None
 
     def fn(key: tuple, pdfs: Iterator[pd.DataFrame], state: GroupState) -> Iterator[pd.DataFrame]:
         if state.hasTimedOut:
@@ -118,12 +143,18 @@ def _card_fn(cfg: RuleConfig):
         # st.recent is never empty here: card_step just appended this batch's txns
         newest = max([x["t"] for x in st.recent] + ([st.last_instore["t"]] if st.last_instore else []))
         _set_timeout(state, newest, ttl)
-        yield pd.concat([pdf.reset_index(drop=True), pd.DataFrame(rows)], axis=1)
+        out = pd.concat([pdf.reset_index(drop=True), pd.DataFrame(rows)], axis=1)
+        if model:
+            out["model_score"], out["model_version"] = model.predict(out)
+        else:
+            out["model_score"], out["model_version"] = None, None
+        yield out
 
     return fn
 
 
-def score(txns: DataFrame, cust_profiles: DataFrame, pop_profiles: DataFrame, cfg: RuleConfig = DEFAULT) -> DataFrame:
+def score(txns: DataFrame, cust_profiles: DataFrame, pop_profiles: DataFrame, cfg: RuleConfig = DEFAULT,
+          model_path: str | None = None) -> DataFrame:
     """Scored txns: every input column, the profile columns, the rule features, `reasons`, `action`.
     Needs the snapshot for the txn's own day: in production the nightly job writes tomorrow's before midnight.
     The profile files are listed when the query starts: restart the query to pick up new snapshots."""
@@ -131,7 +162,7 @@ def score(txns: DataFrame, cust_profiles: DataFrame, pop_profiles: DataFrame, cf
     enriched = with_profiles(txns, cust_profiles, pop_profiles)
     out_schema = T.StructType(enriched.schema.fields + FEATURE_FIELDS)
     return enriched.groupBy("card_id").applyInPandasWithState(
-        _card_fn(cfg), out_schema, STATE_SCHEMA, "append", GroupStateTimeout.EventTimeTimeout)
+        _card_fn(cfg, model_path), out_schema, STATE_SCHEMA, "append", GroupStateTimeout.EventTimeTimeout)
 
 
 def _merchant_fn(cfg: RuleConfig):
