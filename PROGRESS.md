@@ -124,6 +124,21 @@ Scored 185,571 txns in 141 s (sanity script, no Kafka writes; 3 shuffle partitio
 Recall (txns / dollars): amount_spike 0.80 / 0.86 · impossible_travel 0.62 / 0.62 · velocity_burst 0.46 / 0.44 · card_testing 0.11 / 0.64 (per-merchant probes are caught by merchant alerts, not per txn: 64 alerts). By action: decline 374 (61% fraud) · step_up 1,142 (56%) · review 180 (22%, ~4 cases/day vs ~45 capacity).
 Why recall is capped: velocity fires from the 5th txn of a burst; impossible travel flags only the first far txn (the 2nd is compared with the 1st, same city).
 
+## Stage 2 design review (2.12): your walk-through
+8-agent review run 2026-11-28; fixes in #97. Answer these out loud (an interviewer will ask most of them):
+1. Walk one txn from `transactions.raw` to an alert. Which steps keep state, and where does that state live?
+2. Why a 10-minute watermark? What happens to a txn that arrives 3 h late, and how is that covered (#66, #72)?
+3. Why is a far-future `event_time` quarantined instead of scored (#71)?
+4. Spark is killed mid-batch. Why are decisions identical after the restart, and when do duplicates appear (2.07, #87)?
+5. Why does `score_stream.py` use `foreachBatch` + `persist()` instead of two queries on the scored stream (#86)?
+6. Why are profiles built from days *before* D, and what would break if they included day D (#74)?
+7. Why a time split (train 4–21 / valid 22–28 / test 29–42) and not a random one? Why is rules v1's test column partly in-sample (#88)?
+8. Why are `action` and `reasons` not model features (#91)? What does the skew check of 0.0 prove, and what doesn't it?
+9. The model catches 90% of fraud $ but runs in shadow mode. Why? What would you require before promoting it (#94, #95)?
+10. Which numbers rest on assumptions you'd change at a real bank (#62 costs, #93 step-up 80%, 1.5% prevalence)?
+11. Why does the model do worse than the rules on card testing (one txn per card at a merchant)?
+12. Latency is p50 5.4 s. What dominates it, and why is that fine for this layer but not for inline authorization (#63, #96)?
+
 ## Setup gotchas
 - Docker Hub pulls failed with `EOF` when both images downloaded in parallel. Fix: `docker pull apache/kafka:4.0.0` on its own, then `make up`.
 - Git Bash rewrites `/opt/...` paths in `docker exec`. Use PowerShell, or prefix `MSYS_NO_PATHCONV=1`.
