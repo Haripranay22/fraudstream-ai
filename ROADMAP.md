@@ -43,7 +43,7 @@ Open Stage 1 review items settled (#55-#63). Operating spec (action tiers, budge
 - [x] 2.05 SPEC → BUILD — `streaming/rules.py`: my 4 rules (threshold, reason code, action tier per #62) + tests. Done: rules_core (32 host tests) + rules/profiles (40 Spark tests incl. ingest); sanity run on 42 days (#74-#82)
 - [x] 2.06 SPEC → BUILD — `score_stream.py` → `transactions.scored` + `alerts`: output schema, checkpoint, sink guarantees. Done: 185,571 scored + 1,760 alerts, `make check-scored` 10/10 PASS (#83-#87)
 - [x] 2.07 BREAK — kill Spark mid-stream, restart from the checkpoint, check output duplicates (run by Claude 2026-11-27; see Break log)
-- [ ] 2.08 SPEC → BUILD — rules evaluation vs `fraud.labels` with the #62 metric. Done: per-pattern report
+- [x] 2.08 SPEC → BUILD — rules evaluation vs `fraud.labels` with the #62 metric. Done: `reports/rules_v1.md` (TEST days: $ recall 0.64, cost −63% vs no rules) + 27-setting sweep (#88-#89)
 - [ ] 2.09 SPEC → BUILD — `ml/`: point-in-time features, time-based split, XGBoost
 - [ ] 2.10 SPEC → BUILD — rules vs XGBoost evaluation; model scoring in the stream
 - [ ] 2.11 SPEC → BUILD — latency (p50/p95 event_time → alert). Done: numbers in README
