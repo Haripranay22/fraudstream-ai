@@ -2,7 +2,7 @@
 
 Real-time card fraud detection: Kafka → Spark Structured Streaming → Snowflake/dbt → Airflow, with an LLM analyst that explains alerts using only SQL-verified numbers.
 
-Status: Stage 1 (generator + Kafka) done; Stage 2 (Spark scoring) next. See [ROADMAP.md](ROADMAP.md) and [PROGRESS.md](PROGRESS.md).
+Status: Stage 1 (generator + Kafka) and Stage 2 (Spark scoring + XGBoost) done; Stage 3 (Snowflake + dbt) next. See [ROADMAP.md](ROADMAP.md) and [PROGRESS.md](PROGRESS.md).
 
 ## Stage 1: generator + Kafka
 
@@ -26,9 +26,8 @@ make spark JOB=streaming/ingest.py   # parse + validate + dedupe -> data/ingest/
 make spark JOB=streaming/profiles.py # nightly customer/category spend profiles -> data/profiles/
 make spark JOB=streaming/score_stream.py # rules -> transactions.scored (every txn) + alerts
 make check-scored           # read scored + alerts back, 10 contract checks
-make spark-test             # 44 Spark tests in the container
+make spark-test             # Spark + pandas tests in the container
 ```
-Stage 2 run order: `ingest.py` → `profiles.py` (needs `data/ingest/`) → `score_stream.py` → `make check-scored`.
 
 **Delivery guarantees.** The producer uses `acks=all` and idempotence, so retries inside one run never duplicate a message. With one broker (replication factor 1), `acks=all` adds no durability locally; the setting is there for a real cluster. A producer restart resends everything with the same `txn_id`s, so delivery is at-least-once. Downstream dedupes on `txn_id` (the check does; Stage 2 will). The consumer commits only after a passing report, so a crash means a re-read, never a skip. Nothing here is exactly-once.
 
@@ -41,6 +40,49 @@ Stage 2 run order: `ingest.py` → `profiles.py` (needs `data/ingest/`) → `sco
 - 3 → 4 partitions: 76% of keys moved partition, so per-card order breaks. Partition counts are fixed up front.
 
 **Not done (on purpose):** single broker, JSON without a schema registry, no consumer-lag monitoring, no dead-letter topic.
+
+## Stage 2: Spark scoring + XGBoost
+
+```
+transactions.raw ──► ingest.py: explicit schema, validation ──► data/quarantine/ (bad messages + reason)
+                     10-min watermark on event_time, dedupe on txn_id
+                          │
+       profiles.py ──► nightly spend snapshot per customer × category (days before D only)
+                          │  stream-static join
+                          ▼
+             score_stream.py: per-card state in Spark (applyInPandasWithState)
+               rules v1: velocity · impossible travel · amount spike · card testing (card + merchant)
+               reason codes → action (allow / review / step_up / decline, #62)
+               XGBoost shadow score (logged, never decides yet)
+                          │ foreachBatch: one stateful pass, two sinks
+                          ├──► transactions.scored  (every txn, key card_id)
+                          └──► alerts               (every non-allow txn + merchant alerts)
+evaluation/ + ml/: read the topics + fraud.labels → reports/
+```
+
+**Run it** (after Stage 1's `make up && make topics && make produce`)
+```bash
+make spark JOB=streaming/ingest.py ARGS=--reset     # clean txns -> data/ingest/
+make spark JOB=streaming/profiles.py                # nightly snapshots -> data/profiles/
+make spark JOB=streaming/score_stream.py ARGS=--reset   # -> transactions.scored + alerts
+make check-scored                                   # 10 contract checks on both topics
+make spark JOB=evaluation/rules_eval.py             # reports/rules_v1.md + threshold sweep
+make spark JOB=ml/train.py                          # data/models/xgb-v1 (then re-run score_stream for shadow scores)
+make spark JOB=evaluation/compare.py                # reports/rules_vs_model.md
+```
+
+**Results** (synthetic data, held-out days 29–42; tuned on earlier days only):
+
+| | rules v1 | XGBoost | rules + model |
+|---|---|---|---|
+| Fraud $ caught | 64% | 90% | 91% |
+| Cost vs no system (#62 costs) | −53% | −86% | −87% |
+| Txns intervened | 1.0% | 2.9% | 3.1% |
+| Meets the operating limits (#62) | yes | no (step-up 5.7 FP per fraud > 5) | no |
+
+So the model runs in **shadow mode**: its score is logged on every txn, the rules still decide. Rules + merchant alerts catch card testing the model can't see (one txn per card); the model catches velocity bursts and spikes the rules miss. Latency, Kafka in → decision out: **p50 5.4 s, p95 8.3 s** (5 s micro-batches): near-real-time post-authorization, not inline auth (#63).
+
+**Failure behavior:** Spark killed mid-stream and restarted → identical decisions to a clean run (checkpoint = offsets log + commits log + state store). A full re-produce is dropped by the watermark, not double-scored. A far-future `event_time` is quarantined instead of pushing the watermark ahead and silently dropping everything after it. Delivery to Kafka is at-least-once; consumers keep the first copy per `txn_id` / `alert_id`.
 
 ## Synthetic data
 
