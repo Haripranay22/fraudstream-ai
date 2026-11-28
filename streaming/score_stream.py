@@ -151,7 +151,11 @@ def main() -> None:
     writer = BatchWriter(bootstrap)
     clean, _ = read_transactions(spark, max_offsets=args.max_offsets)
     model = os.path.abspath(args.model) if os.path.exists(f"{args.model}.json") else None
-    print(f"shadow model: {model or 'none (model_score = null)'}")
+    if model:
+        from streaming.rules import ShadowModel
+        print(f"shadow model: {model} ({ShadowModel.check(model)})")   # fail fast on the driver, not in a task
+    else:
+        print("shadow model: none (model_score = null)")
     q_scored = (score(clean, cust, pop, model_path=model).writeStream.queryName("scored").foreachBatch(writer)
                 .option("checkpointLocation", f"{args.checkpoint}/scored").trigger(**trigger).start())
 

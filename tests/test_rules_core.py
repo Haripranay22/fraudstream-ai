@@ -244,3 +244,14 @@ def test_merchant_alerts_again_after_the_cooldown():
 def test_state_json_tolerates_missing_fields():
     assert CardState.from_json('{"recent": []}') == CardState()
     assert MerchantState.from_json('{"v": 1}') == MerchantState()
+
+
+def test_state_cap_bounds_a_hot_card():
+    from dataclasses import replace
+
+    from streaming.rules_core import DEFAULT
+    cfg = replace(DEFAULT, max_state_txns=50)
+    s = CardState()
+    for i in range(10):
+        card_step(s, [ev(f"t{i}_{j}", i * 10 + j * 0.1, channel="online") for j in range(20)], cfg)
+    assert len(s.recent) == 50

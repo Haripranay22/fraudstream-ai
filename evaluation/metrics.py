@@ -44,7 +44,7 @@ def caught_by_merchant_alert(txns: pd.DataFrame, merchant_alerts: pd.DataFrame) 
         return pd.Series(False, index=txns.index)
     a = merchant_alerts[["merchant_id", "event_time", "card_ids"]].explode("card_ids")
     a = a.rename(columns={"card_ids": "card_id", "event_time": "alert_time"})
-    m = txns.reset_index()[["index", "txn_id", "merchant_id", "card_id", "event_time"]].merge(a, on=["merchant_id", "card_id"])
+    m = txns.rename_axis("index").reset_index()[["index", "txn_id", "merchant_id", "card_id", "event_time"]].merge(a, on=["merchant_id", "card_id"])
     hit = m[(m["alert_time"] >= m["event_time"]) & (m["alert_time"] - m["event_time"] <= MERCHANT_WINDOW)]
     return pd.Series(txns.index.isin(hit["index"]), index=txns.index)
 
@@ -90,15 +90,16 @@ def per_reason(df: pd.DataFrame) -> pd.DataFrame:
 def per_action(df: pd.DataFrame) -> pd.DataFrame:
     out = df.groupby("action")["fraud"].agg(txns="size", fraud="sum")
     out["precision"] = out["fraud"] / out["txns"]
-    out["fp_per_tp"] = (out["txns"] - out["fraud"]) / out["fraud"].replace(0, np.nan)
+    # 0 fraud caught: infinite false alarms per fraud (not NaN, which would pass every limit check)
+    out["fp_per_tp"] = np.where(out["fraud"] > 0, (out["txns"] - out["fraud"]) / out["fraud"].clip(lower=1), np.inf)
     return out
 
 
-def cost(df: pd.DataFrame, merchant_alert_count: int) -> dict[str, float]:
+def cost(df: pd.DataFrame, merchant_alert_count: int, step_up_stop_rate: float = STEP_UP_STOP_RATE) -> dict[str, float]:
     f, legit = df[df["fraud"]], df[~df["fraud"]]
     loss = f["amount"] + COST_MISSED_OPS
     through = (~f["caught"]).astype(float)
-    through[f["caught"] & (f["action"] == STEP_UP) & ~f["by_merchant_alert"]] = 1 - STEP_UP_STOP_RATE
+    through[f["caught"] & (f["action"] == STEP_UP) & ~f["by_merchant_alert"]] = 1 - step_up_stop_rate
     missed = float((loss * through).sum())
     friction = (COST_FALSE_DECLINE * (legit["action"] == DECLINE).sum()
                 + COST_FALSE_STEP_UP * (legit["action"] == STEP_UP).sum())
@@ -106,6 +107,14 @@ def cost(df: pd.DataFrame, merchant_alert_count: int) -> dict[str, float]:
     no_rules = f["amount"].sum() + COST_MISSED_OPS * len(f)
     return {"missed_fraud": missed, "customer_friction": friction, "review_ops": review,
             "total": missed + friction + review, "no_rules_total": no_rules}
+
+
+def average_precision(y: np.ndarray, p: np.ndarray) -> float:
+    """Area under the precision-recall curve (step-wise), for a binary label y and score p."""
+    order = np.argsort(-p)
+    y = np.asarray(y)[order]
+    precision = np.cumsum(y) / np.arange(1, len(y) + 1)
+    return float((precision * y).sum() / max(y.sum(), 1))
 
 
 def summary(df: pd.DataFrame, merchant_alert_count: int, days: int) -> dict[str, float]:

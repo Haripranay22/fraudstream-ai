@@ -19,6 +19,7 @@ def with_baselines(txns: pd.DataFrame, cust: pd.DataFrame, pop: pd.DataFrame) ->
     """Join the nightly snapshots (profiles.py) for each txn's own day, as rules.with_profiles does."""
     df = txns.copy()
     df["as_of_date"] = df["event_time"].dt.normalize()
+    cust, pop = cust.copy(), pop.copy()
     for p in (cust, pop):
         p["as_of_date"] = pd.to_datetime(p["as_of_date"])
     df = df.merge(cust, on=["as_of_date", "customer_id", "mcc"], how="left")

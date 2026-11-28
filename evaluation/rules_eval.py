@@ -16,44 +16,13 @@ from dataclasses import replace
 import numpy as np
 import pandas as pd
 
-from evaluation.load import day_index, eval_frame, load_all, spark_session
-from evaluation.metrics import TEST, TUNE, Split, in_split, per_action, per_pattern, per_reason, prepare, summary
+from evaluation.load import eval_frame, load_all, spark_session
+from evaluation.metrics import TEST, TUNE, per_action, per_pattern, per_reason, summary
+from evaluation.report import evaluate, md_table, split_view
 from evaluation.replay import replay, with_baselines
 from streaming.rules_core import DEFAULT, RULES_VERSION
 
 SWEEP = {"probe_max_amount": (3.0, 5.0, 10.0), "spike_ratio": (4.0, 5.0, 6.0), "velocity_count": (4, 5, 6)}   # #81
-
-
-def split_view(prepared: pd.DataFrame, malerts: pd.DataFrame, split: Split) -> tuple[pd.DataFrame, int, int]:
-    df = in_split(prepared, split)
-    n_alerts = int(((malerts["day"] >= split.first_day) & (malerts["day"] <= split.last_day)).sum()) if len(malerts) else 0
-    return df, n_alerts, split.last_day - split.first_day + 1
-
-
-def evaluate(ef: pd.DataFrame, malerts: pd.DataFrame, start: pd.Timestamp) -> tuple[pd.DataFrame, pd.DataFrame]:
-    malerts = malerts.copy()
-    malerts["day"] = day_index(malerts["event_time"], start) if len(malerts) else []
-    return prepare(ef, malerts), malerts
-
-
-def fmt(x) -> str:
-    if isinstance(x, (bool, np.bool_)):
-        return "yes" if x else "**no**"
-    if isinstance(x, (float, np.floating)):
-        if np.isnan(x):
-            return "-"
-        if float(x).is_integer() and abs(x) >= 1:
-            return f"{int(x):,}"
-        return f"{x:,.0f}" if abs(x) >= 1000 else f"{x:.3f}"
-    return f"{x:,}" if isinstance(x, (int, np.integer)) else str(x)
-
-
-def md_table(df: pd.DataFrame, index_name: str = "") -> str:
-    cols = [index_name or (df.index.name or "")] + [str(c) for c in df.columns]
-    lines = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
-    for idx, row in df.iterrows():
-        lines.append("| " + " | ".join([str(idx)] + [fmt(v) for v in row.values]) + " |")
-    return "\n".join(lines)
 
 
 def section(title: str, df: pd.DataFrame, malerts: pd.DataFrame) -> list[str]:
@@ -110,6 +79,7 @@ def main() -> None:
 
     tune = sweep[sweep["split"] == "tune"]
     ok = tune[tune["meets_spec"]]
+    fallback = not len(ok)                       # no setting meets #62: say so instead of hiding it
     best = (ok if len(ok) else tune).sort_values("cost_total").iloc[0]
     key = list(SWEEP)
     best_test = sweep[(sweep["split"] == "test") & (sweep[key] == best[key]).all(axis=1)].iloc[0]
@@ -123,9 +93,12 @@ def main() -> None:
     report = [f"# Rules evaluation ({RULES_VERSION}, 2.08)", "",
               "Synthetic data, seed 42, 42 simulated days, 1.5% fraud (oversampled, #28). Labels are instant (#39).",
               "Thresholds of v1 were set looking at all days: **only TEST days (29-42) are held out.**",
-              f"Denominator = every labeled fraud txn, scored or not (#72). Costs and limits: decision #62.", "",
+              f"Denominator = every labeled fraud txn, scored or not (#72). Costs and limits: decision #62.",
+              "Costs are **assumptions** (#62 unit costs, #93: a step-up stops 80% of fraud). At 1.5% prevalence, precision and "
+              "false alarms per fraud look ~10x better than at a real 0.1-0.2%. One seed: no confidence intervals.", "",
               f"Offline replay vs the stream: same action on **{agreement:.3%}** of txns (the rest: micro-batch grouping, 2.07).", "",
               "## Held-out comparison (TEST days)", "",
+              ("**No setting met #62 on TUNE days: showing the cheapest anyway.** " if fallback else "") +
               f"Best sweep setting on TUNE days (lowest cost that meets #62): "
               f"{', '.join(f'{k}={best[k]}' for k in key)}", "", md_table(compare, "metric"), "",
               "## Sweep (TUNE days, sorted by cost)", "", md_table(sweep_view, " / ".join(key)), "",

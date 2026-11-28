@@ -53,6 +53,8 @@ class RuleConfig:
     merchant_min_decline_share: float = 0.5
     # How long recent txns stay in state (must exceed the windows + the 10-min watermark)
     recent_keep_s: float = 3600
+    # Hard cap on txns kept per card / probes per merchant: bounds state and the window scans for a hot key
+    max_state_txns: int = 500
 
 
 DEFAULT = RuleConfig()
@@ -155,7 +157,7 @@ def card_step(state: CardState, events: list[dict], cfg: RuleConfig = DEFAULT) -
                     "travel_kmh": None if speed == math.inf else speed, "hits": hits})
 
     newest = max(x["t"] for x in state.recent) if state.recent else 0
-    state.recent = [x for x in state.recent if x["t"] >= newest - cfg.recent_keep_s]
+    state.recent = [x for x in state.recent if x["t"] >= newest - cfg.recent_keep_s][-cfg.max_state_txns:]
     return out
 
 
@@ -202,5 +204,5 @@ def merchant_step(merchant_id: str, state: MerchantState, events: list[dict], cf
                            "card_ids": cards, "reason": CARD_TEST_MERCHANT, "action": REVIEW})
             state.alerted_until = t + cfg.merchant_window_s
     newest = max((x["t"] for x in state.probes), default=0)
-    state.probes = [x for x in state.probes if x["t"] >= newest - merchant_keep_s(cfg)]
+    state.probes = [x for x in state.probes if x["t"] >= newest - merchant_keep_s(cfg)][-cfg.max_state_txns:]
     return alerts

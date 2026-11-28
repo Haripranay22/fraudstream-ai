@@ -152,11 +152,21 @@ def test_shadow_model_score_matches_offline_prediction(spark, tmp_path, profiles
                       [txn("a", at(0)), txn("b", at(1), amount=300.0, channel="online", lat=None, lon=None)])
     got = pd.DataFrame([r.asDict() for r in rows]).sort_values("txn_id").reset_index(drop=True)
     offline = booster.predict(xgb.DMatrix(featurize(got), feature_names=list(FEATURES)), iteration_range=(0, 5))
-    assert got["model_version"].tolist() == ["test-v0", "test-v0"]
+    assert all(v.startswith("test-v0@") for v in got["model_version"])   # version + content hash
     assert np.allclose(got["model_score"].to_numpy(dtype=float), offline, atol=1e-6)
     assert got["action"].tolist() == ["allow", "step_up"]          # the model never changes the action
 
 
 def test_without_a_model_the_score_is_null(spark, tmp_path, profiles):
     rows = run_stream(spark, tmp_path, lambda s: score(s, *profiles), [txn("a", at(0))])
+    assert rows[0]["model_score"] is None and rows[0]["model_version"] is None
+
+
+def test_a_broken_shadow_model_never_stops_the_rules(spark, tmp_path, profiles):
+    """Shadow mode (#95, #97): a corrupt model file -> null score, the rules still score every txn."""
+    path = str(tmp_path / "broken")
+    open(f"{path}.json", "w").write("not a model")
+    open(f"{path}.meta.json", "w").write('{"model_version": "broken", "best_iteration": 0}')
+    rows = run_stream(spark, tmp_path, lambda s: score(s, *profiles, model_path=path), [txn("a", at(0))])
+    assert len(rows) == 1 and rows[0]["action"] == "allow"
     assert rows[0]["model_score"] is None and rows[0]["model_version"] is None

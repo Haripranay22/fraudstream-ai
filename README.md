@@ -71,16 +71,18 @@ make spark JOB=ml/train.py                          # data/models/xgb-v1 (then r
 make spark JOB=evaluation/compare.py                # reports/rules_vs_model.md
 ```
 
-**Results** (synthetic data, held-out days 29–42; tuned on earlier days only):
+**Results** on days 29–42 (synthetic data, one seed). The model was trained and thresholded on earlier days only; rules v1's thresholds were set looking at all days, so its column is partly in-sample (it flatters the rules):
 
 | | rules v1 | XGBoost | rules + model |
 |---|---|---|---|
 | Fraud $ caught | 64% | 90% | 91% |
-| Cost vs no system (#62 costs) | −53% | −86% | −87% |
+| Cost vs no system (assumed costs: #62, #93) | −53% | −86% | −87% |
 | Txns intervened | 1.0% | 2.9% | 3.1% |
 | Meets the operating limits (#62) | yes | no (step-up 5.7 FP per fraud > 5) | no |
 
-So the model runs in **shadow mode**: its score is logged on every txn, the rules still decide. Rules + merchant alerts catch card testing the model can't see (one txn per card); the model catches velocity bursts and spikes the rules miss. Latency, Kafka in → decision out: **p50 5.4 s, p95 8.3 s** (5 s micro-batches): near-real-time post-authorization, not inline auth (#63).
+**How to read it:** the model *recovers the generator's injected patterns*; it is not evidence about real fraud. At 1.5% oversampled fraud (#28), precision and false alarms per fraud look ~10× better than they would at a real 0.1–0.2%. Costs rest on assumed unit costs and an assumed 80% step-up stop rate (`reports/rules_vs_model.md` shows 60/80/100%). No confidence intervals (one seed, ~40–50 attacks per pattern on test days).
+
+So the model runs in **shadow mode**: its score is logged on every txn, the rules still decide. Rules + merchant alerts catch card testing the model can't see (one txn per card); the model catches velocity bursts and spikes the rules miss. Latency, Kafka in → start of the scoring micro-batch: **p50 5.4 s, p95 8.3 s** on one laptop-sized container at ~26 txn/s with 5 s triggers (the batch's own ~1–3 s of work comes on top): near-real-time post-authorization, not inline auth (#63).
 
 **Failure behavior:** Spark killed mid-stream and restarted → identical decisions to a clean run (checkpoint = offsets log + commits log + state store). A full re-produce is dropped by the watermark, not double-scored. A far-future `event_time` is quarantined instead of pushing the watermark ahead and silently dropping everything after it. Delivery to Kafka is at-least-once; consumers keep the first copy per `txn_id` / `alert_id`.
 

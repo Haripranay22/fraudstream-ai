@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Iterator
 
+import numpy as np
 import pandas as pd
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
@@ -86,25 +87,52 @@ def with_profiles(txns: DataFrame, cust_profiles: DataFrame, pop_profiles: DataF
 
 
 class ShadowModel:
-    """XGBoost loaded lazily, once per Python worker (#95). Same featurize() as training (#91)."""
+    """XGBoost loaded lazily, once per Python worker (#95). Same featurize() as training (#91).
+    It must never break the rules: any error -> null score + a log line (#97). model_version carries the file's
+    content hash, so a model file changed between a crash and a restart shows up as a different version."""
 
     def __init__(self, path: str):
-        self.path, self.booster, self.meta = path, None, None
+        self.path, self.booster, self.meta, self.version = path, None, None, None
 
-    def predict(self, rows: pd.DataFrame) -> tuple[pd.Series, str]:
+    @staticmethod
+    def check(path: str) -> str:
+        """Driver-side: both files exist, the hash matches, xgboost imports. Returns the version string."""
+        import hashlib
+        import json
+
+        import xgboost  # noqa: F401  (fails here, on the driver, instead of inside a task)
+        with open(f"{path}.meta.json") as f:
+            meta = json.load(f)
+        with open(f"{path}.json", "rb") as f:
+            sha = hashlib.sha256(f.read()).hexdigest()
+        if meta.get("sha256") and meta["sha256"] != sha:
+            raise RuntimeError(f"{path}.json does not match its meta file (sha256): retrain or restore it")
+        return f"{meta['model_version']}@{sha[:8]}"
+
+    def _load(self) -> None:
         import json
 
         import xgboost as xgb
+        self.version = self.check(self.path)
+        with open(f"{self.path}.meta.json") as f:
+            self.meta = json.load(f)
+        self.booster = xgb.Booster()
+        self.booster.load_model(f"{self.path}.json")
+        self.booster.set_param({"nthread": 1})   # one thread per pandas worker: Spark already runs 3 in parallel
 
-        from ml.features import FEATURES, featurize
-        if self.booster is None:
-            self.meta = json.load(open(f"{self.path}.meta.json"))
-            self.booster = xgb.Booster()
-            self.booster.load_model(f"{self.path}.json")
-            self.booster.set_param({"nthread": 1})   # one thread per pandas worker: Spark already runs 3 in parallel
-        dm = xgb.DMatrix(featurize(rows), feature_names=list(FEATURES))
-        p = self.booster.predict(dm, iteration_range=(0, self.meta["best_iteration"] + 1))
-        return pd.Series(p, index=rows.index, dtype=float), self.meta["model_version"]
+    def predict(self, rows: pd.DataFrame) -> tuple[pd.Series, str | None]:
+        try:
+            import xgboost as xgb
+
+            from ml.features import FEATURES, featurize
+            if self.booster is None:
+                self._load()
+            dm = xgb.DMatrix(featurize(rows), feature_names=list(FEATURES))
+            p = self.booster.predict(dm, iteration_range=(0, self.meta["best_iteration"] + 1))
+            return pd.Series(p, index=rows.index, dtype=float), self.version
+        except Exception as e:  # noqa: BLE001  shadow mode: log and carry on, the rules still decide
+            print(f"[shadow model] scoring skipped: {type(e).__name__}: {e}", flush=True)
+            return pd.Series(np.nan, index=rows.index, dtype=float), None
 
 
 def _card_fn(cfg: RuleConfig, model_path: str | None = None):
@@ -147,7 +175,7 @@ def _card_fn(cfg: RuleConfig, model_path: str | None = None):
         if model:
             out["model_score"], out["model_version"] = model.predict(out)
         else:
-            out["model_score"], out["model_version"] = None, None
+            out["model_score"], out["model_version"] = np.nan, None
         yield out
 
     return fn

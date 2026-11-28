@@ -5,12 +5,13 @@ Data: transactions.scored (features as the stream computed them) + fraud.labels,
 Split by event-time day (#88): TRAIN 4-21, VALID 22-28 (early stopping + action thresholds), TEST 29-42 untouched
 here (2.10 evaluates on it). Labels are instant in this replay (#39); with delays on, train only on labels whose
 label_time <= the end of VALID.
-Writes data/models/xgb_v1.json (the booster) + xgb_v1.meta.json (features, thresholds, validation metrics).
+Writes data/models/xgb-v1.json (the booster) + xgb-v1.meta.json (features, thresholds, validation metrics).
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 
@@ -20,7 +21,8 @@ import xgboost as xgb
 
 from evaluation.load import day_index, load_all, spark_session
 from evaluation.metrics import (BUDGET_SHARE, COST_FALSE_DECLINE, COST_FALSE_STEP_UP, COST_MISSED_OPS,
-                                DECLINE_MIN_PRECISION, STEP_UP_MAX_FP_PER_TP, STEP_UP_STOP_RATE)
+                                DECLINE_MIN_PRECISION, STEP_UP_MAX_FP_PER_TP, STEP_UP_STOP_RATE,
+                                average_precision)
 from ml.features import FEATURES, featurize
 
 MODEL_VERSION = "xgb-v1"
@@ -40,14 +42,6 @@ def days(df: pd.DataFrame, lo_hi: tuple[int, int]) -> pd.DataFrame:
     return df[(df["day"] >= lo_hi[0]) & (df["day"] <= lo_hi[1])]
 
 
-def average_precision(y: np.ndarray, p: np.ndarray) -> float:
-    order = np.argsort(-p)
-    y = y[order]
-    tp = np.cumsum(y)
-    precision = tp / np.arange(1, len(y) + 1)
-    return float((precision * y).sum() / max(y.sum(), 1))
-
-
 def thresholds(y: np.ndarray, p: np.ndarray, amount: np.ndarray) -> dict[str, float]:
     """Action thresholds on VALID days (#92): the (decline, step_up) pair with the lowest #62 cost
     (missed fraud = amount + $15, false decline $25, false step-up $2; a step-up stops 80% of fraud, #93)
@@ -59,7 +53,11 @@ def thresholds(y: np.ndarray, p: np.ndarray, amount: np.ndarray) -> dict[str, fl
     tp = np.concatenate([[0], np.cumsum(ys)])                          # tp[k] = fraud in the top k
     fraud_amt = np.concatenate([[0.0], np.cumsum(amt * ys)])
     all_fraud_cost = float((amt * ys).sum() + COST_MISSED_OPS * ys.sum())
-    cands = np.unique(np.linspace(0, int(BUDGET_SHARE * n), 121).astype(int))
+    # a cut at k must separate distinct scores: `p >= threshold` takes every row tied with row k-1 (review fix)
+    valid = np.concatenate([[True], ps[:-1] > ps[1:], [True]])
+    cands = np.flatnonzero(valid[: int(BUDGET_SHARE * n) + 1])
+    if len(cands) > 121:
+        cands = cands[np.unique(np.linspace(0, len(cands) - 1, 121).astype(int))]
     best = (all_fraud_cost, 0, 0)
     for d in cands:                                                    # top d rows declined
         if d and tp[d] / d < DECLINE_MIN_PRECISION:
@@ -100,8 +98,10 @@ def main() -> None:
     p_valid = booster.predict(dvalid, iteration_range=(0, booster.best_iteration + 1))
     th = thresholds(valid["y"].to_numpy(), p_valid, valid["amount"].to_numpy(dtype=float))
     booster.save_model(f"{args.out}/{MODEL_VERSION}.json")
+    with open(f"{args.out}/{MODEL_VERSION}.json", "rb") as f:
+        sha = hashlib.sha256(f.read()).hexdigest()
     gain = booster.get_score(importance_type="gain")
-    meta = {"model_version": MODEL_VERSION, "features": list(FEATURES), "best_iteration": booster.best_iteration,
+    meta = {"model_version": MODEL_VERSION, "sha256": sha, "features": list(FEATURES), "best_iteration": booster.best_iteration,
             "train_days": TRAIN_DAYS, "valid_days": VALID_DAYS, "thresholds": th, "params": params,
             "valid": {"txns": len(valid), "fraud": int(valid["y"].sum()),
                       "average_precision": average_precision(valid["y"].to_numpy(), p_valid)},

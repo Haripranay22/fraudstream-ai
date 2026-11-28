@@ -67,3 +67,16 @@ def test_split_bounds():
 def test_a_step_up_lets_20_percent_of_the_loss_through():
     df = prepare(frame([row("f", "step_up", 85.0, pattern="velocity_burst", attack="V")]), pd.DataFrame())
     assert cost(df, 0)["missed_fraud"] == pytest.approx(0.2 * 100.0)   # (85 + 15) x 20% (#93)
+
+
+def test_a_step_up_band_with_no_fraud_fails_the_spec():
+    rows = [row(f"l{i}", "step_up") for i in range(3)] + [row(f"ok{i}") for i in range(200)]
+    s = summary(prepare(frame(rows), pd.DataFrame()), 0, 1)
+    assert s["step_up_fp_per_tp"] == float("inf") and not s["meets_spec"]
+
+
+def test_average_precision():
+    import numpy as np
+
+    from evaluation.metrics import average_precision
+    assert average_precision(np.array([1, 0, 1]), np.array([0.9, 0.8, 0.1])) == pytest.approx((1 + 2 / 3) / 2)
