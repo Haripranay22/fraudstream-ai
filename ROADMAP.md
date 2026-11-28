@@ -34,7 +34,7 @@ Unticked WATCH tasks were skipped (optional, decision #54).
 ## Stage 1.5 — Avro + Schema Registry
 - [ ] 1.5 (expand when started) — WATCH Sec 8 → add Schema Registry to compose → migrate producer/consumer JSON → Avro
 
-## Stage 2 — Spark scoring
+## Stage 2 — Spark scoring ✅
 Open Stage 1 review items settled (#55-#63). Operating spec (action tiers, budget, costs) = #62; near-real-time framing = #63.
 - [x] 2.01 SPEC → BUILD — Spark runtime (Docker, #64) + `make spark` + `streaming/smoke.py` (reads `transactions.raw` to the console). Done: all 185,571 rows read in 10 micro-batches
 - [ ] 2.02 WATCH (optional) — Sec 10 "Window Function"; Stock project: Spark batch + real-time lectures
@@ -47,7 +47,7 @@ Open Stage 1 review items settled (#55-#63). Operating spec (action tiers, budge
 - [x] 2.09 SPEC → BUILD — `ml/`: point-in-time features, time-based split, XGBoost. Done: `ml/train.py`, VALID AP 0.84 (#90-#93)
 - [x] 2.10 SPEC → BUILD — rules vs XGBoost evaluation; model scoring in the stream. Done: `reports/rules_vs_model.md`, shadow `model_score` in `transactions.scored`, skew 0 (#94-#95)
 - [x] 2.11 SPEC → BUILD — latency (p50/p95 event_time → alert). Done: Kafka in → scored out p50 5.4 s, p95 8.3 s (#96)
-- [ ] 2.12 QUIZ + design review — I walk through Stage 2; `git tag stage-2`
+- [x] 2.12 QUIZ + design review — I walk through Stage 2; `git tag stage-2` (8-agent review + fixes by Claude 2026-11-28, #97; your walk-through still pending: questions in PROGRESS → Stage 2 design review)
 
 ## Stage 3 — Snowflake + dbt (expand when started; SPEC → BUILD; start Snowflake trial here)
 - Carry-over (#72): batch backfill re-scores txns Spark dropped as too late (scheduled by Airflow in Stage 4)

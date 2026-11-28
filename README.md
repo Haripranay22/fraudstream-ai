@@ -2,7 +2,7 @@
 
 Real-time card fraud detection: Kafka → Spark Structured Streaming → Snowflake/dbt → Airflow, with an LLM analyst that explains alerts using only SQL-verified numbers.
 
-Status: Stage 1 (generator + Kafka) and Stage 2 (Spark scoring + XGBoost) done; Stage 3 (Snowflake + dbt) next. See [ROADMAP.md](ROADMAP.md) and [PROGRESS.md](PROGRESS.md).
+Status: Stage 1 (generator + Kafka) and Stage 2 (Spark scoring + XGBoost) done (tags `stage-1`, `stage-2`); Stage 3 (Snowflake + dbt) next. See [ROADMAP.md](ROADMAP.md) and [PROGRESS.md](PROGRESS.md).
 
 ## Stage 1: generator + Kafka
 
@@ -75,12 +75,12 @@ make spark JOB=evaluation/compare.py                # reports/rules_vs_model.md
 
 | | rules v1 | XGBoost | rules + model |
 |---|---|---|---|
-| Fraud $ caught | 64% | 90% | 91% |
-| Cost vs no system (assumed costs: #62, #93) | −53% | −86% | −87% |
+| Fraud $ caught | 64% | 89% | 90% |
+| Cost vs no system (assumed costs: #62, #93) | −53% | −85% | −86% |
 | Txns intervened | 1.0% | 2.9% | 3.1% |
-| Meets the operating limits (#62) | yes | no (step-up 5.7 FP per fraud > 5) | no |
+| Meets the operating limits (#62) | yes | no (step-up 6.1 FP per fraud > 5) | no |
 
-**How to read it:** the model *recovers the generator's injected patterns*; it is not evidence about real fraud. At 1.5% oversampled fraud (#28), precision and false alarms per fraud look ~10× better than they would at a real 0.1–0.2%. Costs rest on assumed unit costs and an assumed 80% step-up stop rate (`reports/rules_vs_model.md` shows 60/80/100%). No confidence intervals (one seed, ~40–50 attacks per pattern on test days).
+**How to read it:** the model *recovers the generator's injected patterns*; it is not evidence about real fraud. At 1.5% oversampled fraud (#28), precision and false alarms per fraud look ~10× better than they would at a real 0.1–0.2%. Costs rest on assumed unit costs and an assumed 80% step-up stop rate; the ranking holds at 60% and 100% too (`reports/rules_vs_model.md`). No confidence intervals (one seed, ~40–50 attacks per pattern on test days).
 
 So the model runs in **shadow mode**: its score is logged on every txn, the rules still decide. Rules + merchant alerts catch card testing the model can't see (one txn per card); the model catches velocity bursts and spikes the rules miss. Latency, Kafka in → start of the scoring micro-batch: **p50 5.4 s, p95 8.3 s** on one laptop-sized container at ~26 txn/s with 5 s triggers (the batch's own ~1–3 s of work comes on top): near-real-time post-authorization, not inline auth (#63).
 
