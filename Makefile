@@ -1,4 +1,4 @@
-.PHONY: up down logs ps clean topics produce check test spark-build spark-smoke spark-dedupe spark-score spark-test rules-eval
+.PHONY: up down logs ps clean topics produce check test spark-build spark-smoke spark-dedupe spark-score spark-test rules-eval train
 
 # On Windows, plain `bash` resolves to the WSL launcher (System32\bash.exe); use Git Bash instead
 ifeq ($(OS),Windows_NT)
@@ -50,6 +50,9 @@ spark-dedupe: ## dedupe stream over transactions.raw, resumes from its checkpoin
 
 spark-score: ## score transactions.raw -> transactions.scored + alerts (ARGS=--once, --reset)
 	$(SPARK) spark-submit streaming/score_stream.py $(ARGS)
+
+train:       ## XGBoost on the #76 features vs the rules (ARGS=--rebuild to recompute tables)
+	$(PY) -m ml.train $(ARGS)
 
 rules-eval:  ## rules vs labels, plain Python (ARGS=--scored also compares with the stream's output)
 	$(PY) -m tests.rules_eval $(ARGS)

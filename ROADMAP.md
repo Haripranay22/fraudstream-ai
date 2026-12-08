@@ -35,7 +35,7 @@ Unticked WATCH tasks were skipped (optional, decision #54).
 - [ ] 1.5 (expand when started) — WATCH Sec 8 → add Schema Registry to compose → migrate producer/consumer JSON → Avro
 
 ## Stage 2 — Spark scoring (expand when started; SPEC → BUILD)
-**First: decide the open Stage 1 review items (PROGRESS.md → Open decisions).** ✅ Done (#55-#57). Spark runs in Docker (#59, `make spark-*`); `streaming/` code must stay Python 3.10-compatible. WATCH Sec 10 "Window Function"; Stock project: Spark batch + real-time lectures → ✅ dedupe on `txn_id` within the watermark (#47, #64-#67) → ✅ `streaming/rules.py` (my rule spec + reason codes, #68-#72) → ✅ `score_stream.py` → `transactions.scored` + `alerts` (#73) → BREAK 2.x (re-produce after a finished run; late txn re-scoring) → `ml/` features, XGBoost, rules-vs-model eval → latency measurement
+**First: decide the open Stage 1 review items (PROGRESS.md → Open decisions).** ✅ Done (#55-#57). Spark runs in Docker (#59, `make spark-*`); `streaming/` code must stay Python 3.10-compatible. WATCH Sec 10 "Window Function"; Stock project: Spark batch + real-time lectures → ✅ dedupe on `txn_id` within the watermark (#47, #64-#67) → ✅ `streaming/rules.py` (my rule spec + reason codes, #68-#72) → ✅ `score_stream.py` → `transactions.scored` + `alerts` (#73) → ✅ BREAK 2.x (Break log) → ✅ `ml/` features, XGBoost, rules + model (#74-#79) → label-maturity experiment (#75) → model scoring in the stream + latency measurement
 
 ## Stage 3 — Snowflake + dbt (expand when started; SPEC → BUILD; start Snowflake trial here)
 WATCH Stock project: Snowflake incremental; Sec 9 Kafka Connect intro → decide on sink method → raw tables → dbt staging/intermediate/marts → metrics marts

@@ -90,8 +90,9 @@ def _card(state: dict, card_id: str) -> dict:
     return state["cards"].setdefault(card_id, {"recent": [], "trusted": None, "probe_at": None})
 
 
-def _baseline(state: dict, mcc: str, norms: dict[str, float]) -> float | None:
-    """The customer's usual amount in this category (#70); None = nothing to compare with."""
+def baseline(state: dict, mcc: str, norms: dict[str, float]) -> float | None:
+    """The customer's usual amount in this category (#70); None = nothing to compare with.
+    `state` needs "cat" {mcc: [sum, n]} and "level" [sum, n]; features.py shares this."""
     total, n = state["cat"].get(mcc, (0.0, 0))
     if n >= COLD_START_MIN_TXNS:
         return total / n
@@ -102,6 +103,15 @@ def _baseline(state: dict, mcc: str, norms: dict[str, float]) -> float | None:
     if level_n >= COLD_START_MIN_TXNS:
         return norm * level_sum / level_n      # category norm x the customer's spend level
     return norm
+
+
+def learn_baseline(state: dict, mcc: str, amount: float, norms: dict[str, float]) -> None:
+    cat = state["cat"].setdefault(mcc, [0.0, 0])
+    cat[0] += amount
+    cat[1] += 1
+    if norms.get(mcc):
+        state["level"][0] += amount / norms[mcc]
+        state["level"][1] += 1
 
 
 def score_customer(state: dict | None, txns: list[dict], norms: dict[str, float]
@@ -152,16 +162,11 @@ def score_customer(state: dict | None, txns: list[dict], norms: dict[str, float]
                 card["trusted"] = [ts, t["lat"], t["lon"]]
 
         # amount spike (#70)
-        base = _baseline(state, t["mcc"], norms)
+        base = baseline(state, t["mcc"], norms)
         if base and amount >= SPIKE_MIN_AMOUNT and amount / base >= SPIKE_MIN_RATIO:
             codes.append(AMOUNT_SPIKE)
         if not declined:                               # the baseline learns from approved txns only
-            cat = state["cat"].setdefault(t["mcc"], [0.0, 0])
-            cat[0] += amount
-            cat[1] += 1
-            if norms.get(t["mcc"]):
-                state["level"][0] += amount / norms[t["mcc"]]
-                state["level"][1] += 1
+            learn_baseline(state, t["mcc"], amount, norms)
 
         state["max_ts"] = max(state["max_ts"], ts)
         out[t["txn_id"]] = codes

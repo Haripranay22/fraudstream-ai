@@ -20,7 +20,7 @@ generator (simulated clock)          Kafka (KRaft, 1 broker, 3 partitions per to
 make up && make topics      # Kafka + Kafka UI (localhost:8080), 4 topics
 make produce                # 618,681 txns + 9,300 labels (or: python -m generator.producer, paced ~34 min at ~300 TPS)
 make check                  # counts, fraud rate per pattern, 7 checks; exit 0 = all pass
-make test                   # 161 unit tests (~2 min), no Kafka needed
+make test                   # 201 unit tests (~1 min), no Kafka needed
 ```
 
 **Spark (Stage 2)** runs in Docker (no native Spark on Windows):
@@ -31,6 +31,7 @@ make spark-dedupe           # dedupe stream on txn_id (3 h watermark); ARGS=--re
 make spark-score            # rule scoring stream -> transactions.scored + alerts; ARGS="--once --reset" = whole topic, fresh
 make rules-eval             # rules vs labels in plain Python; ARGS=--scored also checks the stream's output (parity)
 make spark-test             # 66 Spark tests, inside the container
+make train                  # features -> XGBoost -> rules vs rules + model (~4 min first run, then cached)
 ```
 
 ## Stage 2: rule scoring
@@ -63,6 +64,22 @@ Rule logic is pure Python (`streaming/rules.py`); `streaming/score_stream.py` on
 | false-positive rate (legit txns alerted) | 0.16% | 0.16% | 0.16% |
 
 Recall per pattern (seed 42): travel 0.90, amount spike 0.75, card testing 0.65, velocity 0.46 (the first 4 txns of every burst get through by design). The rules are the baseline the XGBoost model has to beat. Same generator for all seeds, so these numbers say the rules are stable, not that they'd hold on real data.
+
+## Stage 2: model (XGBoost + rules)
+
+`make train` replays raw txns (only what Kafka holds) through `streaming/features.py` and the rules, joins labels last, and trains XGBoost on 20 trailing-window features plus the 6 rule codes (#76, #79). Split by time (#74): train days 4-10, thresholds fitted on days 11-12, test on days 13-14 and on a second world (seed 7) of unseen customers. Alerts come in two tiers (#77): high (block/review) and medium (step-up), with the amount-spike rule kept as a step-up guardrail, because spikes look like legit splurges to any model.
+
+| seed 7 (unseen customers) | alerted | precision (high / medium) | recall | $ recall | velocity | travel | spike | testing |
+|---|---|---|---|---|---|---|---|---|
+| rules alone | 1.27% | 0.87 (0.96 / 0.38) | 0.60 | 0.67 | 0.45 | 0.88 | 0.76 | 0.67 |
+| rules + model | 1.84% | 0.86 (0.91 / 0.28) | 0.86 | 0.88 | 0.78 | 0.91 | 0.78 | 0.94 |
+| model, top N at the rules' volume | 1.27% | 0.99 | 0.69 | 0.38 | 0.58 | 0.83 | 0.00 | 0.84 |
+
+**Labels are known instantly here** (#75): with real 1-30 day delays only 15% would be known at training time; measured next. Seed 7 is a different simulated population, but it was also used to choose the alert policy (#79), so it is not a pristine test.
+
+How to read it: rules + model alerts more (1.84% vs 1.27%), so part of the recall gain is volume. At the rules' own volume, the model alone is far more precise (0.99 vs 0.87) with higher recall (0.69 vs 0.60), but it misses every amount spike, so its dollar recall falls (0.38); that is why the spike rule stays as a guardrail. The high tier is a little less precise than the rules' high (0.91 vs 0.96), and the medium tier is 0.28, a step-up rather than a block. Test days 13-14 (seed 42): rules 0.83 precision / 0.61 recall at 0.95% alerted; rules + model 0.84 / 0.87 at 1.34%.
+
+**Caveats:** one generator for all data, and card-testing campaigns are unrealistically clean: the top feature (distinct cards with small declines at a merchant) carries 22% of the gain, and the rule codes together about 44%, so part of what the model learned is the rules themselves. The model scores **after authorisation** (it uses the txn's own approve/decline status); a pre-auth model would lose those signals.
 
 **Delivery guarantees.** The producer uses `acks=all` and idempotence, so retries inside one run never duplicate a message. With one broker (replication factor 1), `acks=all` adds no durability locally; the setting is there for a real cluster. A producer restart resends everything with the same `txn_id`s, so delivery is at-least-once. Downstream dedupes on `txn_id`: the check does, and Spark does in a stream (`streaming/dedupe.py`, 3 h event-time watermark). The consumer commits only after a passing report, so a crash means a re-read, never a skip. Nothing here is exactly-once.
 
