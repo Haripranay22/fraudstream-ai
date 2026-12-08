@@ -26,9 +26,8 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from streaming.dedupe import dedupe, split_corrupt
-from streaming.schemas import TOPIC_RAW
-from streaming.settings import (CHECKPOINT_ROOT, KAFKA_BOOTSTRAP_SERVERS, MAX_OFFSETS_PER_TRIGGER, OUT_ROOT,
-                                WATERMARK_DELAY)
+from streaming.kafka_io import read_raw_batch, read_raw_stream
+from streaming.settings import CHECKPOINT_ROOT, OUT_ROOT, WATERMARK_DELAY
 from streaming.spark_schemas import parse
 
 JOB = "dedupe-check-v1"
@@ -37,22 +36,9 @@ OUT = Path(OUT_ROOT) / JOB
 PROGRESS_KEPT = 1000   # Spark keeps only this many progress reports per query; more batches = undercount
 
 
-def read_raw_stream(spark: SparkSession) -> DataFrame:
-    return (spark.readStream.format("kafka")
-            .option("kafka.bootstrap.servers", KAFKA_BOOTSTRAP_SERVERS)
-            .option("subscribe", TOPIC_RAW)
-            .option("startingOffsets", "earliest")   # first run only; after that the checkpoint decides
-            .option("maxOffsetsPerTrigger", MAX_OFFSETS_PER_TRIGGER)
-            .option("failOnDataLoss", "true")        # offsets gone (e.g. Kafka recreated) = stop, don't skip
-            .load())
-
-
 def expected_unique(spark: SparkSession) -> int:
     """Unique good txn_ids in the whole topic, by a plain batch read: what dedupe must produce."""
-    raw = (spark.read.format("kafka").option("kafka.bootstrap.servers", KAFKA_BOOTSTRAP_SERVERS)
-           .option("subscribe", TOPIC_RAW).option("startingOffsets", "earliest")
-           .option("endingOffsets", "latest").load())
-    good, _ = split_corrupt(parse(raw))
+    good, _ = split_corrupt(parse(read_raw_batch(spark)))
     return good.select("txn_id").distinct().count()
 
 

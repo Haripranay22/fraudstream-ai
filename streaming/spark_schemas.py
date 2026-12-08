@@ -36,8 +36,9 @@ RAW_SCHEMA = StructType([
 ])
 
 # A txn can't be scored without these (#62): no id to dedupe/join, no card to group by,
-# no time for event-time windows, no amount for the amount rules.
-RAW_REQUIRED = ("txn_id", "card_id", "event_time", "amount")
+# no time for event-time windows, no amount for the amount rules. customer_id / merchant_id are
+# the scoring job's state keys (#73): nulls would all share one state, mixing strangers' history.
+RAW_REQUIRED = ("txn_id", "card_id", "customer_id", "merchant_id", "event_time", "amount")
 
 
 def parse(kafka_df: DataFrame, schema: StructType = RAW_SCHEMA, time_col: str = "event_time",

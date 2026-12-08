@@ -23,3 +23,8 @@ MAX_OFFSETS_PER_TRIGGER = 50_000
 WORK_DIR = os.environ.get("SPARK_WORK_DIR", "/opt/spark/work-dir")
 CHECKPOINT_ROOT = f"{WORK_DIR}/checkpoints"
 OUT_ROOT = f"{WORK_DIR}/out"            # check-job outputs (not pipeline data)
+
+# Category norms for the amount rule's cold start (#70, #73): mean approved amount per mcc over
+# the first N days of event time in transactions.raw, built once by score_stream.py. A bank would
+# refresh this from last month's history (a daily batch job: Stage 4, Airflow).
+NORMS_PROFILE_DAYS = 3

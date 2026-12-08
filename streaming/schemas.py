@@ -17,3 +17,11 @@ RAW_FIELDS = ("txn_id", "card_id", "customer_id", "merchant_id", "mcc", "amount"
 # fraud.labels, key = txn_id. One record per fraud txn (#27).
 LABEL_FIELDS = ("txn_id", "fraud_pattern", "attack_id", "attack_seq", "label_time")
 PATTERNS = ("velocity_burst", "impossible_travel", "amount_spike", "card_testing")
+
+# transactions.scored and alerts, key = card_id (#72). Every txn goes to scored; alerts carry only
+# txns with at least one reason code. Both are at-least-once: dedupe/MERGE on txn_id downstream.
+# reason_codes: list of streaming.rules codes; severity: null | "medium" | "high".
+# ingested_at = Kafka timestamp of the raw txn, scored_at = when the micro-batch was written
+# (alert latency = scored_at - ingested_at).
+SCORED_FIELDS = ("txn_id", "card_id", "customer_id", "merchant_id", "event_time", "amount",
+                 "reason_codes", "severity", "ingested_at", "scored_at")

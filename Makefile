@@ -1,4 +1,4 @@
-.PHONY: up down logs ps clean topics produce check test spark-build spark-smoke spark-dedupe spark-test
+.PHONY: up down logs ps clean topics produce check test spark-build spark-smoke spark-dedupe spark-score spark-test rules-eval
 
 # On Windows, plain `bash` resolves to the WSL launcher (System32\bash.exe); use Git Bash instead
 ifeq ($(OS),Windows_NT)
@@ -47,6 +47,12 @@ spark-smoke: ## Spark reads both topics as a batch and checks them
 
 spark-dedupe: ## dedupe stream over transactions.raw, resumes from its checkpoint (ARGS=--reset to start over)
 	$(SPARK) spark-submit streaming/dedupe_check.py $(ARGS)
+
+spark-score: ## score transactions.raw -> transactions.scored + alerts (ARGS=--once, --reset)
+	$(SPARK) spark-submit streaming/score_stream.py $(ARGS)
+
+rules-eval:  ## rules vs labels, plain Python (ARGS=--scored also compares with the stream's output)
+	$(PY) -m tests.rules_eval $(ARGS)
 
 spark-test:  ## Spark unit tests, inside the container
 	$(SPARK) python3 -m pytest -q -p no:cacheprovider tests/spark
