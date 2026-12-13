@@ -1,3 +1,7 @@
+# .env (gitignored) -> environment for every target, so dbt and the loader see SNOWFLAKE_*
+-include .env
+export
+
 .PHONY: up down logs ps clean topics produce check test spark spark-test check-scored load dbt-build
 
 # On Windows, plain `bash` resolves to the WSL launcher (System32\bash.exe); use Git Bash instead
@@ -50,4 +54,4 @@ load:      ## Stage 3: push new Kafka messages to Snowflake RAW (needs SNOWFLAKE
 	$(PY) -m loader.kafka_to_snowflake
 
 dbt-build: ## Stage 3: run + test the dbt models locally (or run them inside Snowflake Workspaces)
-	cd dbt && ../$(PY) -m dbt.cli.main build --profiles-dir .
+	$(PY) -m dbt.cli.main build --project-dir dbt --profiles-dir dbt
