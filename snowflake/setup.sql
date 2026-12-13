@@ -31,7 +31,8 @@ CREATE USER IF NOT EXISTS FRAUDSTREAM_SVC
   MUST_CHANGE_PASSWORD = FALSE
   COMMENT = 'fraudstream-ai loader';
 GRANT ROLE FRAUDSTREAM_ROLE TO USER FRAUDSTREAM_SVC;
-SET my_user = CURRENT_USER();
+-- Quoted: a username can be stored in lower case; unquoted IDENTIFIER() would upper-case it and miss.
+SET my_user = '"' || CURRENT_USER() || '"';
 GRANT ROLE FRAUDSTREAM_ROLE TO USER IDENTIFIER($my_user);   -- you too, so you can run dbt in Workspaces
 
 -- 5. Everything inside the database is created by the project role.
