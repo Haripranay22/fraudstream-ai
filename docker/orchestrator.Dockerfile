@@ -3,9 +3,9 @@
 FROM apache/spark:4.0.5-scala2.13-java17-python3-ubuntu
 
 USER root
-# Airflow with its official constraints file (a tested set of dependency versions)
+# Airflow with its official constraints file (a tested set of dependency versions); [postgres] = metadata DB driver
 ARG AIRFLOW_VERSION=3.3.2
-RUN pip install --no-cache-dir "apache-airflow==${AIRFLOW_VERSION}" \
+RUN pip install --no-cache-dir "apache-airflow[postgres]==${AIRFLOW_VERSION}" \
       --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-3.10.txt"
 # The project's own packages (same versions as docker/spark.Dockerfile + requirements.txt)
 RUN pip install --no-cache-dir pandas==2.2.3 pyarrow==17.0.0 xgboost-cpu==2.1.3 \

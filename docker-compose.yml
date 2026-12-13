@@ -74,6 +74,24 @@ services:
       kafka:
         condition: service_healthy
 
+  # Airflow's own records (runs, task states). Postgres, not SQLite: SQLite locked up with the scheduler,
+  # web UI and workers writing at once ("database is locked", found on the first Windows run, #106).
+  airflow-db:
+    image: postgres:16.4-alpine
+    profiles: ["airflow"]
+    container_name: airflow-db
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow      # local-only container, not reachable from outside Docker
+      POSTGRES_DB: airflow
+    volumes:
+      - airflow-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   # Stage 4 (#103): Airflow + every pipeline step in one container. `make airflow-up`, UI at localhost:8081.
   airflow:
     build: { context: docker, dockerfile: orchestrator.Dockerfile }
@@ -92,6 +110,7 @@ services:
       AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "False"   # new DAGs start active (a trigger would sit queued)
       AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"   # local only: no login screen
       AIRFLOW__CORE__DEFAULT_TIMEZONE: "utc"
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-db/airflow
     ports:
       - "8081:8080"   # 8080 is Kafka UI
     volumes:
@@ -101,8 +120,11 @@ services:
     depends_on:
       kafka:
         condition: service_healthy
+      airflow-db:
+        condition: service_healthy
 
 volumes:
   kafka-data:
   spark-work:
   airflow-home:
+  airflow-db:
