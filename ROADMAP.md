@@ -51,10 +51,10 @@ Open Stage 1 review items settled (#55-#63). Operating spec (action tiers, budge
 
 ## Stage 3 — Snowflake + dbt
 Snowflake-native (#98): dbt runs inside Snowflake (Workspaces / dbt Projects); a loader pushes Kafka → Snowflake.
-- [ ] 3.01 SPEC → BUILD — `snowflake/setup.sql` (resource monitor, XS warehouse, FRAUDSTREAM db, project role + user). Done when: it runs in Snowsight and the loader connects
-- [ ] 3.02 SPEC → BUILD — `loader/kafka_to_snowflake.py` → RAW.KAFKA_* (JSON VARIANT + Kafka coordinates). Done when: RAW row counts = Kafka (built + tested here; needs your login to run)
+- [x] 3.01 SPEC → BUILD — `snowflake/setup.sql` (resource monitor, XS warehouse, FRAUDSTREAM db, project role + user). Done when: it runs in Snowsight and the loader connects. Done 2026-12-13 (two fixes: quoted username grant, comment-safe SQL split)
+- [x] 3.02 SPEC → BUILD — `loader/kafka_to_snowflake.py` → RAW.KAFKA_* (JSON VARIANT + Kafka coordinates). Done when: RAW row counts = Kafka. Done: 185,571 / 2,787 / 185,571 / 1,760, all equal to Kafka
 - [ ] 3.03 BREAK — load twice; kill a load mid-way; let a topic's retention expire before loading
-- [ ] 3.04 SPEC → BUILD — `dbt/`: staging (typed, first copy wins) → MARTS (facts, dims, reconciliation) + EVAL (labels, KPIs vs #62) + leakage test. Done when: `dbt build` passes in Snowflake (parses here: 51 nodes)
+- [x] 3.04 SPEC → BUILD — `dbt/`: staging (typed, first copy wins) → MARTS (facts, dims, reconciliation) + EVAL (labels, KPIs vs #62) + leakage test. Done when: `dbt build` passes in Snowflake. Done: `make dbt-build` PASS=47 (13 models, 34 tests) in 14 s
 - [ ] 3.05 SPEC → BUILD — batch backfill: score the txns Spark never scored (#72)
 - [ ] 3.06 SPEC → BUILD — metric marts / whitelisted queries for the Stage 5 explainer
 - [ ] 3.07 QUIZ + design review; `git tag stage-3`

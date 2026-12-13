@@ -2,7 +2,7 @@
 
 Real-time card fraud detection: Kafka → Spark Structured Streaming → Snowflake/dbt → Airflow, with an LLM analyst that explains alerts using only SQL-verified numbers.
 
-Status: Stage 1 (generator + Kafka) and Stage 2 (Spark scoring + XGBoost) done (tags `stage-1`, `stage-2`); Stage 3 (Snowflake + dbt) next. See [ROADMAP.md](ROADMAP.md) and [PROGRESS.md](PROGRESS.md).
+Status: Stages 1-2 done; Stage 3 (Snowflake + dbt) running on a real Snowflake account. See [ROADMAP.md](ROADMAP.md) and [PROGRESS.md](PROGRESS.md).
 
 ## Stage 1: generator + Kafka
 
@@ -85,6 +85,26 @@ make spark JOB=evaluation/compare.py                # reports/rules_vs_model.md
 So the model runs in **shadow mode**: its score is logged on every txn, the rules still decide. Rules + merchant alerts catch card testing the model can't see (one txn per card); the model catches velocity bursts and spikes the rules miss. Latency, Kafka in → start of the scoring micro-batch: **p50 5.4 s, p95 8.3 s** on one laptop-sized container at ~26 txn/s with 5 s triggers (the batch's own ~1–3 s of work comes on top): near-real-time post-authorization, not inline auth (#63).
 
 **Failure behavior:** Spark killed mid-stream and restarted → identical decisions to a clean run (checkpoint = offsets log + commits log + state store). A full re-produce is dropped by the watermark, not double-scored. A far-future `event_time` is quarantined instead of pushing the watermark ahead and silently dropping everything after it. Delivery to Kafka is at-least-once; consumers keep the first copy per `txn_id` / `alert_id`.
+
+## Stage 3: Snowflake + dbt
+
+```
+local Kafka ──► make load (loader/kafka_to_snowflake.py)
+                 new messages -> gzip JSON files named by offset range -> PUT @RAW.KAFKA_STAGE -> COPY INTO
+                          ▼
+Snowflake  RAW      KAFKA_TRANSACTIONS · KAFKA_LABELS · KAFKA_SCORED · KAFKA_ALERTS   (JSON as received)
+           STAGING  typed views, first copy per id wins, invalid messages kept apart
+           MARTS    fct_transactions · fct_alerts · dim_cards · dim_merchants · rpt_reconciliation   (no labels)
+           EVAL     eval_transactions · eval_daily_kpis · eval_rule_performance   (labels: evaluation only)
+```
+
+**Run it** (once: `snowflake/setup.sql` in a Snowsight worksheet as ACCOUNTADMIN; `.env` from `.env.example`)
+```bash
+make load        # Kafka -> RAW (safe to re-run: resumes after what Snowflake already has)
+make dbt-build   # build + test all models (or run the dbt/ project inside Snowflake Workspaces)
+```
+
+**Verified** (2026-12-13, trial account): RAW = Kafka for all 4 topics (185,571 / 2,787 / 185,571 / 1,760); `dbt build` 13 models + 34 tests pass, including a test that fails if a label column appears outside EVAL. Kafka keeps scored txns and alerts only 7 days, so the load must run at least daily (#101).
 
 ## Synthetic data
 
