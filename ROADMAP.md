@@ -59,12 +59,12 @@ Snowflake-native (#98): dbt runs inside Snowflake (Workspaces / dbt Projects); a
 - [ ] 3.06 SPEC → BUILD — metric marts / whitelisted queries for the Stage 5 explainer
 - [ ] 3.07 QUIZ + design review; `git tag stage-3`
 
-## Stage 4 — Airflow
+## Stage 4 — Airflow ✅
 - [x] 4.01 BUILD — orchestrator image (Spark + Airflow 3.3.2 + dbt + clients), compose service, `make airflow-up/-run/-down` (#103)
 - [x] 4.02 BUILD — `batch/backfill.py` (= 3.05): score what the stream missed + repair missing alerts (#104)
 - [x] 4.03 BUILD — DAG `fraudstream_daily`: ingest → profiles → score → backfill → load_snowflake → dbt_build (#105). Tested end-to-end here up to the Snowflake step (no credentials in the sandbox)
-- [ ] 4.04 RUN (you) — `make airflow-up`, `make airflow-run` on your laptop: all 6 tasks green incl. Snowflake
-- [ ] 4.05 BREAK — fail a task (stop Kafka mid-run), watch the retry + `data/pipeline_failures.log`, re-run
+- [x] 4.04 RUN (you) — `make airflow-up`, `make airflow-run` on your laptop: all 6 tasks green incl. Snowflake (2026-12-13, 1 min 39 s; needed #106 Postgres)
+- [x] 4.05 BREAK — fail a task: happened for real (Kafka lost its topics), retry + failure + recovery logged (#107)
 
 ## Stage 5 — AI explainer (expand when started)
 Whitelisted SQL tools → prompts → app; numbers only from SQL

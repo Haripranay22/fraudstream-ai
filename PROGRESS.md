@@ -1,6 +1,6 @@
 # Progress
 
-## Current stage: 4 — Airflow
+## Current stage: 5 — AI explainer
 Stage 0 (setup) ✅ · Stage 1 (generator + Kafka) ✅ · Stage 2 (Spark + XGBoost) ✅
 
 ## Decisions
@@ -112,6 +112,7 @@ Stage 0 (setup) ✅ · Stage 1 (generator + Kafka) ✅ · Stage 2 (Spark + XGBoo
 | 104 | 3.05 backfill `batch/backfill.py`: raw txns (ingest's core checks) not on `transactions.scored` are scored by the same `rules_core` (via `evaluation.replay` over every card's full history + nightly profiles) and published with `rules_version = rules-v1-backfill`, no model score. Also sends a missing alert for ANY non-allow scored txn. Idempotent: a re-run sends nothing (Claude, Stage 4) | Closes #66/#72 without a second scoring engine. Tested on all 185,571: 1,696 alerts = the stream's 1,696. The Airflow test crashed it once (`BufferError: Queue full` → wait-and-retry like #49) and showed the crash left 588 alerts unsent → alert reconciliation added; re-run repaired them |
 | 105 | DAG `fraudstream_daily`: ingest → profiles → score → backfill → load_snowflake → dbt_build, `@daily`, `catchup=False`, `max_active_runs=1`, 1 retry after 5 min; streaming steps run incrementally from their checkpoints (no `--reset`). A failed task appends a line to `data/pipeline_failures.log` (Stage 6: e-mail/Slack) (Claude, Stage 4) | Daily keeps the Snowflake load inside Kafka's 7-day retention (#101). One run at a time: two runs sharing streaming checkpoints would corrupt them. Order matters: backfill after score, load after backfill, dbt after load |
 | 106 | Airflow metadata in Postgres (`airflow-db`, postgres:16.4-alpine, profile `airflow`), not SQLite. `apache-airflow[postgres]` in the orchestrator image (Claude, Stage 4 fix) | First run on Windows: the scheduler crashed with `sqlite3.OperationalError: database is locked`; the triggered run sat "queued" with no task started. SQLite can't take the scheduler, API server, DAG processor and workers writing at once. Postgres is what Airflow is run on in production anyway |
+| 107 | Known limitation (loader): offsets are only unique within one incarnation of a topic. After a topic is deleted/recreated, resume-by-MAX(offset) can skip new messages, and same-named files are skipped by COPY's load history. Not fixed now: record the Kafka topic id with each load and refuse to resume across a change (Stage 6) (Claude, from the 4.05 break) | Found when Kafka lost its topics on the owner's laptop. Data here was identical, so nothing was lost |
 
 ## Open decisions
 - **Model (2.10), yours:** keep shadow mode (#95), or promote with stricter thresholds so it meets #62 on TEST? Also confirm the 80% step-up assumption (#93).
@@ -229,5 +230,10 @@ Precision, recall, F1, dollar-weighted recall, FPR, p50/p95 alert latency — pe
 - **What happened:** every topic `0 new file(s)`; RAW counts unchanged (185,571 / 2,787 / 185,571 / 1,760).
 - **What I learned:** the resume point is MAX(offset) already in Snowflake (#99), so a re-run exports nothing. Even a re-exported file would be skipped: same name (offset range) + COPY's load history.
 
+### 4.05 (unplanned): Kafka lost its topics after a forced Docker restart (owner's laptop, 2026-12-13)
+- **What broke:** Docker Desktop wouldn't reopen; it was force-stopped (`Stop-Process` + `wsl --shutdown`) and restarted. Kafka came back without its topics.
+- **What happened:** the scheduled Airflow run's `ingest` failed (`UnknownTopicOrPartitionException: This server does not host this topic-partition`), retried once after 5 min, failed again → run failed (red), the queued manual run behind it too. Airflow's log view showed only Spark's query plan; the real error came from running the same spark-submit by hand with `grep -iE 'exception|caused by'`. Fix: `make topics`, `make produce`, `--reset` ingest + score, re-trigger → all 6 tasks green in 1 min 39 s (ingest 13 s, profiles 28 s, score 10 s, backfill 11 s, load 5 s, dbt 14 s).
+- **What I learned:** Kafka is a buffer, not the archive: everything was already safe in Snowflake (#101). Streaming checkpoints point at topic offsets, so a recreated topic needs `--reset`. Gap found: the loader resumes after MAX(offset) already in Snowflake; after a topic is recreated, offsets restart at 0, so genuinely new messages up to the old max would be skipped. Harmless here (the generator is deterministic: same txns, same offsets), but a real pipeline needs a topic-incarnation check (Kafka topic id) before trusting offsets (#107).
+
 ## Next
-Stages 1-2 done (tags `stage-1`; `stage-2` to push from your machine). **Stage 3 running on Snowflake (2026-12-13):** trial account set up (`snowflake/setup.sql`), `make load` put 185,571 txns / 2,787 labels / 185,571 scored / 1,760 alerts into RAW (= Kafka), `make dbt-build` PASS=47 (13 models, 34 tests incl. the label-leakage guard). Left in Stage 3: 3.03 BREAK (load twice, kill mid-load, retention), 3.05 backfill, 3.06 explainer queries, 3.07 review + tag. Still yours: the 2.12 walk-through, owning Claude-decided #51-#53, #62-#63, #71, #76-#102, Open decisions.
+Stages 1-3 done; **Stage 4 done (2026-12-13):** `fraudstream_daily` ran green on the owner's laptop, Snowflake included (1 min 39 s). Next: Stage 5 (AI explainer), Stage 6 (AWS + README/diagram). Still yours: 2.12 walk-through, owning Claude-decided #51-#53, #62-#63, #71, #76-#107, Open decisions.

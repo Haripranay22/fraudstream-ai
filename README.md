@@ -2,7 +2,7 @@
 
 Real-time card fraud detection: Kafka → Spark Structured Streaming → Snowflake/dbt → Airflow, with an LLM analyst that explains alerts using only SQL-verified numbers.
 
-Status: Stages 1-3 built and verified (Stage 3 on a real Snowflake account); Stage 4 (Airflow) built and tested. See [ROADMAP.md](ROADMAP.md) and [PROGRESS.md](PROGRESS.md).
+Status: Stages 1-4 built and verified on a real Snowflake account; Stage 5 (AI explainer) next. See [ROADMAP.md](ROADMAP.md) and [PROGRESS.md](PROGRESS.md).
 
 ## Stage 1: generator + Kafka
 
@@ -120,7 +120,7 @@ make airflow-up      # Airflow UI: http://localhost:8081 (no login locally)
 make airflow-run     # trigger one run now (it also runs daily)
 make airflow-down
 ```
-Failures retry once, then land in `data/pipeline_failures.log`. The backfill scores any txn the stream dropped as too late, and re-sends any alert a crash left unsent; a re-run sends nothing.
+**Verified** (2026-12-13, owner's laptop): all 6 tasks green in 1 min 39 s, Snowflake included. Failures retry once, then land in `data/pipeline_failures.log`. The backfill scores any txn the stream dropped as too late, and re-sends any alert a crash left unsent; a re-run sends nothing.
 
 ## Synthetic data
 
