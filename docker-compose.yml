@@ -89,6 +89,7 @@ services:
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       AIRFLOW__CORE__DAGS_FOLDER: /app/airflow/dags
       AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "False"   # new DAGs start active (a trigger would sit queued)
       AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"   # local only: no login screen
       AIRFLOW__CORE__DEFAULT_TIMEZONE: "utc"
     ports:

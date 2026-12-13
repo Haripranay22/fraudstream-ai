@@ -63,4 +63,5 @@ airflow-down: ## Stage 4: stop Airflow (keeps its history)
 	docker compose --profile airflow stop airflow
 
 airflow-run:  ## Stage 4: run the daily pipeline once now
+	docker compose exec airflow airflow dags unpause fraudstream_daily
 	docker compose exec airflow airflow dags trigger fraudstream_daily
