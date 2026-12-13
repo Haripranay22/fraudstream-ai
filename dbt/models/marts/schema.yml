@@ -1,0 +1,27 @@
+version: 2
+models:
+  - name: fct_transactions
+    description: One row per transaction with the stream's decision. No labels (those live in EVAL).
+    columns:
+      - name: txn_id
+        data_tests: [unique, not_null]
+      - name: action
+        description: NULL when the stream never scored the txn (is_scored = false).
+        data_tests:
+          - accepted_values: {arguments: {values: ['allow', 'review', 'step_up', 'decline']}}
+  - name: fct_alerts
+    columns:
+      - name: alert_id
+        data_tests: [unique, not_null]
+  - name: dim_cards
+    columns:
+      - name: card_id
+        data_tests: [unique, not_null]
+  - name: dim_merchants
+    columns:
+      - name: merchant_id
+        data_tests: [unique, not_null]
+  - name: rpt_reconciliation
+    columns:
+      - name: event_date
+        data_tests: [unique]

@@ -49,9 +49,15 @@ Open Stage 1 review items settled (#55-#63). Operating spec (action tiers, budge
 - [x] 2.11 SPEC → BUILD — latency (p50/p95 event_time → alert). Done: Kafka in → scored out p50 5.4 s, p95 8.3 s (#96)
 - [x] 2.12 QUIZ + design review — I walk through Stage 2; `git tag stage-2` (8-agent review + fixes by Claude 2026-11-28, #97; your walk-through still pending: questions in PROGRESS → Stage 2 design review)
 
-## Stage 3 — Snowflake + dbt (expand when started; SPEC → BUILD; start Snowflake trial here)
-- Carry-over (#72): batch backfill re-scores txns Spark dropped as too late (scheduled by Airflow in Stage 4)
-WATCH Stock project: Snowflake incremental; Sec 9 Kafka Connect intro → decide on sink method → raw tables → dbt staging/intermediate/marts → metrics marts
+## Stage 3 — Snowflake + dbt
+Snowflake-native (#98): dbt runs inside Snowflake (Workspaces / dbt Projects); a loader pushes Kafka → Snowflake.
+- [ ] 3.01 SPEC → BUILD — `snowflake/setup.sql` (resource monitor, XS warehouse, FRAUDSTREAM db, project role + user). Done when: it runs in Snowsight and the loader connects
+- [ ] 3.02 SPEC → BUILD — `loader/kafka_to_snowflake.py` → RAW.KAFKA_* (JSON VARIANT + Kafka coordinates). Done when: RAW row counts = Kafka (built + tested here; needs your login to run)
+- [ ] 3.03 BREAK — load twice; kill a load mid-way; let a topic's retention expire before loading
+- [ ] 3.04 SPEC → BUILD — `dbt/`: staging (typed, first copy wins) → MARTS (facts, dims, reconciliation) + EVAL (labels, KPIs vs #62) + leakage test. Done when: `dbt build` passes in Snowflake (parses here: 51 nodes)
+- [ ] 3.05 SPEC → BUILD — batch backfill: score the txns Spark never scored (#72)
+- [ ] 3.06 SPEC → BUILD — metric marts / whitelisted queries for the Stage 5 explainer
+- [ ] 3.07 QUIZ + design review; `git tag stage-3`
 
 ## Stage 4 — Airflow (expand when started; SPEC → BUILD)
 WATCH Stock project: Airflow → DAGs: dbt run/test, daily eval, model retrain

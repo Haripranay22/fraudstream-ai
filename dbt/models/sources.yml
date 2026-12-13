@@ -1,0 +1,19 @@
+version: 2
+sources:
+  - name: raw
+    database: FRAUDSTREAM
+    schema: RAW
+    description: One row per Kafka message, exactly as received (loader/kafka_to_snowflake.py, #99-#101).
+    tables:
+      - name: kafka_transactions
+        identifier: KAFKA_TRANSACTIONS
+        description: transactions.raw (key = card_id). Never contains labels.
+      - name: kafka_labels
+        identifier: KAFKA_LABELS
+        description: fraud.labels (key = txn_id). Evaluation only.
+      - name: kafka_scored
+        identifier: KAFKA_SCORED
+        description: transactions.scored, the stream's decision record (Stage 2, #83).
+      - name: kafka_alerts
+        identifier: KAFKA_ALERTS
+        description: alerts (txn + merchant), #84-#85.

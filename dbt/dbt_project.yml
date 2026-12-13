@@ -1,0 +1,32 @@
+# 3.04 dbt project (#102). Runs natively in Snowflake (Workspaces -> dbt Projects) or locally with dbt-snowflake.
+name: fraudstream
+version: "1.0.0"
+config-version: 2
+profile: fraudstream
+
+flags:
+  send_anonymous_usage_stats: false
+
+model-paths: ["models"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+
+vars:
+  # Operating spec (#62) and assumptions (#93): the eval marts use these, the same as evaluation/metrics.py
+  cost_missed_ops: 15
+  cost_false_decline: 25
+  cost_false_step_up: 2
+  cost_review_case: 5
+  step_up_stop_rate: 0.8
+
+models:
+  fraudstream:
+    staging:
+      +schema: STAGING        # typed, deduped views over RAW (first copy per id wins, #87)
+      +materialized: view
+    marts:
+      +schema: MARTS          # what analysts, dashboards and the explainer read. Never contains labels.
+      +materialized: table
+    eval:
+      +schema: EVAL           # joins fraud.labels: evaluation only, never an input to scoring (#2, CLAUDE.md)
+      +materialized: table

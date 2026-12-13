@@ -1,0 +1,11 @@
+version: 2
+models:
+  - name: eval_transactions
+    columns:
+      - name: txn_id
+        data_tests: [unique, not_null]
+  - name: eval_daily_kpis
+    columns:
+      - name: event_date
+        data_tests: [unique]
+  - name: eval_rule_performance

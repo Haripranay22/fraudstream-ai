@@ -1,0 +1,46 @@
+version: 2
+models:
+  - name: stg_transactions
+    columns:
+      - name: txn_id
+        data_tests: [unique, not_null]
+      - name: card_id
+        data_tests: [not_null]
+      - name: amount
+        data_tests: [not_null]
+      - name: event_time
+        description: NULL if the timestamp didn't parse (Spark quarantines those as bad_event_time, #69).
+      - name: channel
+        data_tests:
+          - accepted_values: {arguments: {values: ['online', 'in_store']}}
+      - name: status
+        data_tests:
+          - accepted_values: {arguments: {values: ['approved', 'declined']}}
+  - name: stg_labels
+    columns:
+      - name: txn_id
+        data_tests:
+          - unique
+          - not_null
+          - relationships: {arguments: {to: ref('stg_transactions'), field: txn_id}}   # every label has its txn
+      - name: fraud_pattern
+        data_tests:
+          - accepted_values: {arguments: {values: ['velocity_burst', 'impossible_travel', 'amount_spike', 'card_testing']}}
+  - name: stg_scored
+    columns:
+      - name: txn_id
+        data_tests:
+          - unique
+          - not_null
+          - relationships: {arguments: {to: ref('stg_transactions'), field: txn_id}}
+      - name: action
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: ['allow', 'review', 'step_up', 'decline']}}
+  - name: stg_alerts
+    columns:
+      - name: alert_id
+        data_tests: [unique, not_null]
+      - name: alert_type
+        data_tests:
+          - accepted_values: {arguments: {values: ['txn', 'merchant']}}

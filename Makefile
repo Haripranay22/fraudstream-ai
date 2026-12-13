@@ -1,4 +1,4 @@
-.PHONY: up down logs ps clean topics produce check test spark spark-test check-scored
+.PHONY: up down logs ps clean topics produce check test spark spark-test check-scored load dbt-build
 
 # On Windows, plain `bash` resolves to the WSL launcher (System32\bash.exe); use Git Bash instead
 ifeq ($(OS),Windows_NT)
@@ -45,3 +45,9 @@ spark:     ## run a Spark job in Docker, e.g. make spark JOB=streaming/smoke.py 
 
 spark-test: ## Spark unit tests, inside the Spark container (no Kafka needed)
 	docker compose run --rm --build --no-deps --entrypoint python3 spark -m pytest -q tests/spark
+
+load:      ## Stage 3: push new Kafka messages to Snowflake RAW (needs SNOWFLAKE_* in .env)
+	$(PY) -m loader.kafka_to_snowflake
+
+dbt-build: ## Stage 3: run + test the dbt models locally (or run them inside Snowflake Workspaces)
+	cd dbt && ../$(PY) -m dbt.cli.main build --profiles-dir .

@@ -6,3 +6,7 @@ python-dotenv==1.1.1
 
 # Dev
 pytest==8.4.2
+
+# Stage 3: Snowflake loader + dbt (dbt also runs natively in Snowflake Workspaces)
+dbt-core==1.11.17
+dbt-snowflake==1.11.6   # brings snowflake-connector-python

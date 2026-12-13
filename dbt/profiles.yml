@@ -1,0 +1,15 @@
+# Inside Snowflake (dbt Projects / Workspaces) the connection comes from your session; these values are ignored
+# except the target names. Locally, dbt reads them from the environment (.env), never from this file.
+fraudstream:
+  target: dev
+  outputs:
+    dev:
+      type: snowflake
+      account: "{{ env_var('SNOWFLAKE_ACCOUNT', 'not-set') }}"
+      user: "{{ env_var('SNOWFLAKE_USER', 'not-set') }}"
+      password: "{{ env_var('SNOWFLAKE_PASSWORD', '') }}"
+      role: "{{ env_var('SNOWFLAKE_ROLE', 'FRAUDSTREAM_ROLE') }}"
+      warehouse: "{{ env_var('SNOWFLAKE_WAREHOUSE', 'FRAUDSTREAM_WH') }}"
+      database: FRAUDSTREAM
+      schema: RAW
+      threads: 4
