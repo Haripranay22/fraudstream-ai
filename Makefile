@@ -2,7 +2,7 @@
 -include .env
 export
 
-.PHONY: up down logs ps clean topics produce check test spark spark-test check-scored load dbt-build airflow-up airflow-down airflow-run explain app
+.PHONY: up down logs ps clean topics produce check test spark spark-test check-scored load dbt-build airflow-up airflow-down airflow-run explain app app-demo
 
 # On Windows, plain `bash` resolves to the WSL launcher (System32\bash.exe); use Git Bash instead
 ifeq ($(OS),Windows_NT)
@@ -69,5 +69,8 @@ airflow-run:  ## Stage 4: run the daily pipeline once now
 explain:      ## Stage 5: explain one alert, e.g. make explain ALERT=txn:<txn_id>
 	$(PY) -m explainer.explain $(ALERT)
 
-app:          ## Stage 5: analyst page (alert queue + AI explanation) at http://localhost:8501
+app:          ## Stage 5: fraud alert desk (alerts + why + AI explanation) at http://localhost:8501
 	$(PY) -m streamlit run explainer/app.py
+
+app-demo:     ## Stage 5: same page on built-in sample alerts (no Snowflake/OpenAI needed)
+	FRAUDSTREAM_DEMO=1 $(PY) -m streamlit run explainer/app.py

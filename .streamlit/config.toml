@@ -1,0 +1,6 @@
+[browser]
+gatherUsageStats = false   # no telemetry
+
+[theme]
+base = "dark"
+primaryColor = "#d94f5c"
