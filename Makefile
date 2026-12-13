@@ -2,7 +2,7 @@
 -include .env
 export
 
-.PHONY: up down logs ps clean topics produce check test spark spark-test check-scored load dbt-build airflow-up airflow-down airflow-run
+.PHONY: up down logs ps clean topics produce check test spark spark-test check-scored load dbt-build airflow-up airflow-down airflow-run explain app
 
 # On Windows, plain `bash` resolves to the WSL launcher (System32\bash.exe); use Git Bash instead
 ifeq ($(OS),Windows_NT)
@@ -65,3 +65,9 @@ airflow-down: ## Stage 4: stop Airflow (keeps its history)
 airflow-run:  ## Stage 4: run the daily pipeline once now
 	docker compose exec airflow airflow dags unpause fraudstream_daily
 	docker compose exec airflow airflow dags trigger fraudstream_daily
+
+explain:      ## Stage 5: explain one alert, e.g. make explain ALERT=txn:<txn_id>
+	$(PY) -m explainer.explain $(ALERT)
+
+app:          ## Stage 5: analyst page (alert queue + AI explanation) at http://localhost:8501
+	$(PY) -m streamlit run explainer/app.py

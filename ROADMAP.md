@@ -66,8 +66,13 @@ Snowflake-native (#98): dbt runs inside Snowflake (Workspaces / dbt Projects); a
 - [x] 4.04 RUN (you) — `make airflow-up`, `make airflow-run` on your laptop: all 6 tasks green incl. Snowflake (2026-12-13, 1 min 39 s; needed #106 Postgres)
 - [x] 4.05 BREAK — fail a task: happened for real (Kafka lost its topics), retry + failure + recovery logged (#107)
 
-## Stage 5 — AI explainer (expand when started)
-Whitelisted SQL tools → prompts → app; numbers only from SQL
+## Stage 5 — AI explainer
+- [x] 5.01 BUILD — whitelisted queries (`explainer/queries.py`) (#108)
+- [x] 5.02 BUILD — number check (`explainer/grounding.py`) (#109)
+- [x] 5.03 BUILD — OpenAI tool-calling explainer, `make explain ALERT=...` (#110)
+- [x] 5.04 BUILD — analyst page (Streamlit), `make app` (#111). 8 tests with a fake OpenAI client
+- [ ] 5.05 RUN (you) — add OPENAI_API_KEY, explain 3 alerts (travel, velocity, card testing), check every number against Snowflake
+- [ ] 5.06 BREAK — ask it something the whitelist can't answer; confirm it says "not available" instead of guessing
 
 ## Stage 6 — AWS + docs (expand when started)
 Terraform infra → deploy → architecture diagram → final README with metrics

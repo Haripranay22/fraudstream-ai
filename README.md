@@ -122,6 +122,21 @@ make airflow-down
 ```
 **Verified** (2026-12-13, owner's laptop): all 6 tasks green in 1 min 39 s, Snowflake included. Failures retry once, then land in `data/pipeline_failures.log`. The backfill scores any txn the stream dropped as too late, and re-sends any alert a crash left unsent; a re-run sends nothing.
 
+## Stage 5: AI alert explainer
+
+```
+analyst picks an alert ──► OpenAI (tool calling) ──► may ONLY call 6 whitelisted, read-only SQL queries on MARTS
+                                     │                  (alert detail, card history, customer norm, merchant, rule track record, rule definitions)
+                                     ▼
+                            draft explanation ──► number check: every number must appear in a query result
+                                                  (else one retry, else flagged)
+```
+```bash
+make explain ALERT=txn:<txn_id>   # one alert in the terminal
+make app                          # analyst page: http://localhost:8501
+```
+The model never writes SQL and never sees a transaction's fraud label. Needs `OPENAI_API_KEY` (and optionally `OPENAI_MODEL`) in `.env`.
+
 ## Synthetic data
 
 All data is synthetic, made by `generator/` (run `python -m generator.patterns` for a sample). Same seed + same `generator/config.yaml` = same dataset.
