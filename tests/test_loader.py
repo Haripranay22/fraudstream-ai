@@ -102,3 +102,10 @@ def test_raw_sql_renders_four_tables():
     from loader.kafka_to_snowflake import RAW_SQL, TABLE_DDL
     sql = RAW_SQL.read_text().replace("{tables}", "\n".join(TABLE_DDL.format(table=t) for t in TABLES.values()))
     assert sql.count("CREATE TABLE IF NOT EXISTS RAW.KAFKA_") == 4 and "CREATE STAGE IF NOT EXISTS RAW.KAFKA_STAGE" in sql
+
+
+def test_raw_statements_are_whole_create_statements():
+    from loader.kafka_to_snowflake import raw_statements
+    stmts = raw_statements()
+    assert len(stmts) == 7 and all(s.startswith("CREATE ") for s in stmts)   # schema, format, stage, 4 tables
+    assert not any("--" in s for s in stmts)

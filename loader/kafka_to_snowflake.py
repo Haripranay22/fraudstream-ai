@@ -138,12 +138,18 @@ def connect():
         database=os.environ.get("SNOWFLAKE_DATABASE", "FRAUDSTREAM"), schema="RAW")
 
 
-def ensure_raw(cur) -> None:
+def raw_statements() -> list[str]:
+    """raw.sql + the table DDL as single statements. Comments are removed BEFORE splitting on ';'
+    (a ';' inside a comment once split a comment into a bogus statement)."""
     tables = "\n".join(TABLE_DDL.format(table=t) for t in TABLES.values())
-    for stmt in RAW_SQL.read_text().replace("{tables}", tables).split(";"):
-        sql = "\n".join(l for l in stmt.splitlines() if not l.strip().startswith("--")).strip()
-        if sql:
-            cur.execute(sql)
+    text = RAW_SQL.read_text().replace("{tables}", tables)
+    lines = [l.split("--", 1)[0].rstrip() for l in text.splitlines()]   # our SQL has no '--' inside strings
+    return [s.strip() for s in "\n".join(lines).split(";") if s.strip()]
+
+
+def ensure_raw(cur) -> None:
+    for sql in raw_statements():
+        cur.execute(sql)
 
 
 def resume_offsets(cur, topic: str) -> dict[int, int]:
