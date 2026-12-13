@@ -12,6 +12,7 @@ from streaming.rules_core import (CardState, MerchantState, RuleConfig, amount_s
                                   strongest)
 
 
+FEATURE_KEYS = ("card_txns_10m", "card_probes_10m", "card_probe_declines_10m", "travel_km", "travel_gap_s", "travel_kmh")
 CHUNK = 8   # txns per card_step call; small so trailing state stays small (O(n) instead of O(n^2) per card)
 
 
@@ -33,26 +34,33 @@ def _events(g: pd.DataFrame, t: pd.Series) -> list[dict]:
 
 
 def replay(txns: pd.DataFrame, cfg: RuleConfig) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """(decisions: txn_id, action, reasons) and (merchant alerts: merchant_id, event_time, card_ids)."""
+    """(decisions: txn_id, action, reasons + the rule features, as on transactions.scored) and
+    (merchant alerts: merchant_id, event_time, card_ids)."""
     df = txns.sort_values(["event_time", "txn_id"])
     t = (df["event_time"] - pd.Timestamp("1970-01-01")).dt.total_seconds()
     df = df.assign(_t=t)
 
-    card_hits: dict[str, list] = {}
+    card_out: dict[str, dict] = {}
     for _, g in df.groupby("card_id", sort=False):
         state, events = CardState(), _events(g, g["_t"])
         for i in range(0, len(events), CHUNK):      # state is trimmed after each call, as after each micro-batch
             for r in card_step(state, events[i:i + CHUNK], cfg):
-                card_hits[r["txn_id"]] = r["hits"]
+                card_out[r["txn_id"]] = r
 
     rows = []
     for r in df.itertuples(index=False):
-        _, _, spike = amount_spike(r.amount, r.channel, None if pd.isna(r.cust_mean) else r.cust_mean,
-                                   None if pd.isna(r.cust_count) else int(r.cust_count),
-                                   None if pd.isna(r.pop_mean) else r.pop_mean, cfg)
-        hits = card_hits[r.txn_id] + spike
-        rows.append((r.txn_id, strongest([a for _, a in hits]), [c for c, _ in hits]))
-    decisions = pd.DataFrame(rows, columns=["txn_id", "action", "reasons"])
+        cust_count = None if pd.isna(r.cust_count) else int(r.cust_count)
+        baseline, ratio, spike = amount_spike(r.amount, r.channel, None if pd.isna(r.cust_mean) else r.cust_mean,
+                                              cust_count, None if pd.isna(r.pop_mean) else r.pop_mean, cfg)
+        c = card_out[r.txn_id]
+        hits = c["hits"] + spike
+        rows.append({"txn_id": r.txn_id, "action": strongest([a for _, a in hits]), "reasons": [k for k, _ in hits],
+                     "baseline_source": None if baseline is None else
+                     ("customer" if (cust_count or 0) >= cfg.spike_min_history else "population"),
+                     "baseline_mean": baseline, "amount_ratio": ratio,
+                     **{k: c[k] for k in FEATURE_KEYS}})
+    decisions = pd.DataFrame(rows, columns=["txn_id", "action", "reasons", "baseline_source", "baseline_mean",
+                                            "amount_ratio", *FEATURE_KEYS])
 
     alerts = []
     probes = df[df["amount"] <= cfg.probe_max_amount]

@@ -2,7 +2,7 @@
 -include .env
 export
 
-.PHONY: up down logs ps clean topics produce check test spark spark-test check-scored load dbt-build
+.PHONY: up down logs ps clean topics produce check test spark spark-test check-scored load dbt-build airflow-up airflow-down airflow-run
 
 # On Windows, plain `bash` resolves to the WSL launcher (System32\bash.exe); use Git Bash instead
 ifeq ($(OS),Windows_NT)
@@ -55,3 +55,12 @@ load:      ## Stage 3: push new Kafka messages to Snowflake RAW (needs SNOWFLAKE
 
 dbt-build: ## Stage 3: run + test the dbt models locally (or run them inside Snowflake Workspaces)
 	$(PY) -m dbt.cli.main build --project-dir dbt --profiles-dir dbt
+
+airflow-up:   ## Stage 4: start Airflow (UI http://localhost:8081, no login locally)
+	docker compose --profile airflow up -d --build airflow
+
+airflow-down: ## Stage 4: stop Airflow (keeps its history)
+	docker compose --profile airflow stop airflow
+
+airflow-run:  ## Stage 4: run the daily pipeline once now
+	docker compose exec airflow airflow dags trigger fraudstream_daily

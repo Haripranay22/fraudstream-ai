@@ -74,6 +74,34 @@ services:
       kafka:
         condition: service_healthy
 
+  # Stage 4 (#103): Airflow + every pipeline step in one container. `make airflow-up`, UI at localhost:8081.
+  airflow:
+    build: { context: docker, dockerfile: orchestrator.Dockerfile }
+    image: fraudstream-orchestrator:1
+    profiles: ["airflow"]
+    container_name: airflow
+    command: airflow standalone
+    working_dir: /app
+    env_file:
+      - path: .env               # SNOWFLAKE_* for the load + dbt tasks
+        required: false
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      AIRFLOW__CORE__DAGS_FOLDER: /app/airflow/dags
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"   # local only: no login screen
+      AIRFLOW__CORE__DEFAULT_TIMEZONE: "utc"
+    ports:
+      - "8081:8080"   # 8080 is Kafka UI
+    volumes:
+      - .:/app
+      - spark-work:/opt/spark/work-dir       # same Ivy cache as `make spark`
+      - airflow-home:/opt/airflow            # Airflow's metadata DB + logs survive restarts
+    depends_on:
+      kafka:
+        condition: service_healthy
+
 volumes:
   kafka-data:
   spark-work:
+  airflow-home:
