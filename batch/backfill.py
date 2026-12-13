@@ -86,28 +86,45 @@ def main() -> int:
     bootstrap = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
 
     txns = valid_txns(read_topic(bootstrap, TOPIC_RAW))
-    scored_ids = {v["txn_id"] for _, _, v, _ in read_topic(bootstrap, TOPIC_SCORED) if isinstance(v, dict)}
-    missing = set(txns["txn_id"]) - scored_ids if len(txns) else set()
-    print(f"valid raw txns {len(txns):,} | already scored {len(scored_ids):,} | to backfill {len(missing):,}")
-    if not missing:
-        return 0
+    scored = {v["txn_id"]: v for _, _, v, _ in read_topic(bootstrap, TOPIC_SCORED) if isinstance(v, dict)}
+    alerted = {v["txn_id"] for _, _, v, _ in read_topic(bootstrap, TOPIC_ALERTS)
+               if isinstance(v, dict) and v.get("alert_type") == "txn"}
+    missing = set(txns["txn_id"]) - set(scored) if len(txns) else set()
+    print(f"valid raw txns {len(txns):,} | already scored {len(scored):,} | to backfill {len(missing):,}")
 
-    base = with_baselines(txns, pd.read_parquet(f"{args.profiles}/customer_category"),
-                          pd.read_parquet(f"{args.profiles}/category"))
-    decisions, _ = replay(base, DEFAULT)                 # every card's full history, so windows see the past
-    records = scored_records(txns[txns["txn_id"].isin(missing)], decisions, datetime.now(timezone.utc))
-    alerts = [alert_record(r) for r in records if r["action"] != ALLOW]
-    print(f"backfill: {len(records):,} scored, {len(alerts):,} alerts ({BACKFILL_VERSION})")
+    records = []
+    if missing:
+        base = with_baselines(txns, pd.read_parquet(f"{args.profiles}/customer_category"),
+                              pd.read_parquet(f"{args.profiles}/category"))
+        decisions, _ = replay(base, DEFAULT)             # every card's full history, so windows see the past
+        records = scored_records(txns[txns["txn_id"].isin(missing)], decisions, datetime.now(timezone.utc))
+    # Alerts: every non-allow scored txn needs one, whoever scored it. Covers a crash between the scored and alert
+    # writes, in the stream (#87) or in an earlier backfill run (found in the 4.x Airflow test).
+    alerts = [alert_record(r) for r in [*scored.values(), *records]
+              if r["action"] != ALLOW and r["txn_id"] not in alerted]
+    print(f"backfill: {len(records):,} scored, {len(alerts):,} alerts to send ({BACKFILL_VERSION} for new scores)")
+    if not records and not alerts:
+        return 0
     if args.dry_run:
         return 0
 
     from confluent_kafka import Producer
     p = Producer({"bootstrap.servers": bootstrap, "acks": "all", "enable.idempotence": True})
+
+    def send(topic: str, key: str, value: dict) -> None:
+        while True:
+            try:
+                p.produce(topic, key=key, value=json.dumps(value))
+                p.poll(0)
+                return
+            except BufferError:      # local queue full: wait for deliveries, retry, never drop (#49)
+                p.poll(1.0)
+
     for r in records:
-        p.produce(TOPIC_SCORED, key=r["card_id"], value=json.dumps(r))
+        send(TOPIC_SCORED, r["card_id"], r)
     for a in alerts:
-        p.produce(TOPIC_ALERTS, key=a["entity_id"], value=json.dumps(a))
-    left = p.flush(60)
+        send(TOPIC_ALERTS, a["entity_id"], a)
+    left = p.flush(120)
     if left:
         raise SystemExit(f"{left} backfill messages not delivered")
     return 0

@@ -55,12 +55,16 @@ Snowflake-native (#98): dbt runs inside Snowflake (Workspaces / dbt Projects); a
 - [x] 3.02 SPEC → BUILD — `loader/kafka_to_snowflake.py` → RAW.KAFKA_* (JSON VARIANT + Kafka coordinates). Done when: RAW row counts = Kafka. Done: 185,571 / 2,787 / 185,571 / 1,760, all equal to Kafka
 - [ ] 3.03 BREAK — load twice; kill a load mid-way; let a topic's retention expire before loading
 - [x] 3.04 SPEC → BUILD — `dbt/`: staging (typed, first copy wins) → MARTS (facts, dims, reconciliation) + EVAL (labels, KPIs vs #62) + leakage test. Done when: `dbt build` passes in Snowflake. Done: `make dbt-build` PASS=47 (13 models, 34 tests) in 14 s
-- [ ] 3.05 SPEC → BUILD — batch backfill: score the txns Spark never scored (#72)
+- [x] 3.05 SPEC → BUILD — batch backfill: score the txns Spark never scored (#72): built in Stage 4 (#104)
 - [ ] 3.06 SPEC → BUILD — metric marts / whitelisted queries for the Stage 5 explainer
 - [ ] 3.07 QUIZ + design review; `git tag stage-3`
 
-## Stage 4 — Airflow (expand when started; SPEC → BUILD)
-WATCH Stock project: Airflow → DAGs: dbt run/test, daily eval, model retrain
+## Stage 4 — Airflow
+- [x] 4.01 BUILD — orchestrator image (Spark + Airflow 3.3.2 + dbt + clients), compose service, `make airflow-up/-run/-down` (#103)
+- [x] 4.02 BUILD — `batch/backfill.py` (= 3.05): score what the stream missed + repair missing alerts (#104)
+- [x] 4.03 BUILD — DAG `fraudstream_daily`: ingest → profiles → score → backfill → load_snowflake → dbt_build (#105). Tested end-to-end here up to the Snowflake step (no credentials in the sandbox)
+- [ ] 4.04 RUN (you) — `make airflow-up`, `make airflow-run` on your laptop: all 6 tasks green incl. Snowflake
+- [ ] 4.05 BREAK — fail a task (stop Kafka mid-run), watch the retry + `data/pipeline_failures.log`, re-run
 
 ## Stage 5 — AI explainer (expand when started)
 Whitelisted SQL tools → prompts → app; numbers only from SQL

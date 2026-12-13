@@ -2,7 +2,7 @@
 
 Real-time card fraud detection: Kafka → Spark Structured Streaming → Snowflake/dbt → Airflow, with an LLM analyst that explains alerts using only SQL-verified numbers.
 
-Status: Stages 1-2 done; Stage 3 (Snowflake + dbt) running on a real Snowflake account. See [ROADMAP.md](ROADMAP.md) and [PROGRESS.md](PROGRESS.md).
+Status: Stages 1-3 built and verified (Stage 3 on a real Snowflake account); Stage 4 (Airflow) built and tested. See [ROADMAP.md](ROADMAP.md) and [PROGRESS.md](PROGRESS.md).
 
 ## Stage 1: generator + Kafka
 
@@ -105,6 +105,22 @@ make dbt-build   # build + test all models (or run the dbt/ project inside Snowf
 ```
 
 **Verified** (2026-12-13, trial account): RAW = Kafka for all 4 topics (185,571 / 2,787 / 185,571 / 1,760); `dbt build` 13 models + 34 tests pass, including a test that fails if a label column appears outside EVAL. Kafka keeps scored txns and alerts only 7 days, so the load must run at least daily (#101).
+
+## Stage 4: Airflow
+
+```
+fraudstream_daily (@daily, one run at a time, 1 retry)
+  ingest ─► profiles ─► score ─► backfill ─► load_snowflake ─► dbt_build
+  (Spark, incremental from checkpoints)  (rules on missed txns) (Kafka → RAW)   (models + tests)
+```
+One container (`docker/orchestrator.Dockerfile`: Spark + Airflow + dbt + Kafka/Snowflake clients) runs every step with the same command you'd run by hand.
+
+```bash
+make airflow-up      # Airflow UI: http://localhost:8081 (no login locally)
+make airflow-run     # trigger one run now (it also runs daily)
+make airflow-down
+```
+Failures retry once, then land in `data/pipeline_failures.log`. The backfill scores any txn the stream dropped as too late, and re-sends any alert a crash left unsent; a re-run sends nothing.
 
 ## Synthetic data
 
