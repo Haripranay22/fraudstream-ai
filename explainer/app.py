@@ -302,7 +302,7 @@ def performance_tab() -> None:
     c2.caption(f"{int(t['fraud_caught']):,} of {int(t['fraud_txns']):,} · {int(t['fraud_txns'] - t['fraud_caught']):,} missed")
     c3.metric("Precision of flags", f"{precision:.0%}")
     c3.caption(f"{int(t['flagged'] - t['good_customers_flagged']):,} of {int(t['flagged']):,} flagged txns were fraud")
-    c4.metric("Good customers flagged", f"{int(t['good_customers_flagged']):,}")
+    c4.metric("Good transactions flagged", f"{int(t['good_customers_flagged']):,}")
     c4.caption(f"{t['good_customers_flagged'] / t['txns']:.2%} of all {int(t['txns']):,} txns")
 
     a, b = st.columns(2)
@@ -327,8 +327,16 @@ def performance_tab() -> None:
         d1, d2 = st.columns(2)
         d1.markdown("**Daily share of fraud $ caught**")
         d1.line_chart(daily["dollar_recall"].rename("fraud $ caught"), height=220)
-        d2.markdown("**Daily share of txns flagged** (budget: 3%, #62)")
-        d2.line_chart(daily["intervention_rate"].rename("txns flagged"), height=220)
+        d2.markdown("**Daily share of txns flagged** vs the 3% budget")
+        import altair as alt
+        flagged = daily["intervention_rate"].rename("flagged").reset_index()
+        flagged["event_date"] = pd.to_datetime(flagged["event_date"])
+        line = alt.Chart(flagged).mark_line().encode(
+            x=alt.X("event_date:T", title=None),
+            y=alt.Y("flagged:Q", title=None, axis=alt.Axis(format="%"),
+                    scale=alt.Scale(domain=[0, max(0.035, float(flagged["flagged"].max()) * 1.1)])))
+        budget = alt.Chart(pd.DataFrame({"y": [0.03]})).mark_rule(strokeDash=[6, 4], color="#d94f5c").encode(y="y:Q")
+        d2.altair_chart(line + budget, use_container_width=True)
 
     model_comparison(p)
     analyst_summary(p["dispositions"])

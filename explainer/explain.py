@@ -29,6 +29,8 @@ Rules (strict):
   (e.g. "right 65% of the time"). If you don't have the number, say it's not available. Never call a rule
   reliable/accurate without the number.
 - For merchant alerts, talk about the merchant (distinct cards, decline share); there is no single card.
+- If model_score is present, mention it once as context ("the shadow model scored it 97%"); it does not decide.
+- Only discuss facts related to the reasons that fired.
 - You do NOT know whether the alert is really fraud. Never claim it is or isn't; say what the evidence shows.
 - Call alert_detail first. Use rule_definitions to say what each reason code means."""
 

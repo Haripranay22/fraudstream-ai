@@ -17,12 +17,17 @@ from streaming.rules_core import DEFAULT
 DB = os.environ.get("SNOWFLAKE_DATABASE", "FRAUDSTREAM")
 
 
+REASON_CODES = ("VEL_5_IN_10M", "IMPOSSIBLE_TRAVEL", "AMOUNT_5X_NORM", "CARD_TEST_PROBE", "CARD_TEST_FOLLOWUP",
+                "CARD_TEST_MERCHANT")
+
+
 @dataclass(frozen=True)
 class Query:
     name: str
     description: str                 # what the model reads to choose it
     params: dict[str, str]           # name -> regex the value must match
     sql: str                         # %(name)s binds only
+    enums: dict[str, tuple] | None = None   # params the model must pick from a fixed list
 
 
 QUERIES = {q.name: q for q in [
@@ -61,11 +66,13 @@ QUERIES = {q.name: q for q in [
           f"""SELECT merchant_id, mcc, main_channel, txns, cards, ROUND(decline_rate, 4) AS decline_rate
               FROM {DB}.MARTS.DIM_MERCHANTS WHERE merchant_id = %(merchant_id)s"""),
     Query("rule_track_record",
-          "How often a reason code's hits turned out to be fraud, over all evaluated days (aggregate only).",
-          {"reason": r"[A-Z0-9_]{3,40}"},
+          "How often a reason code's hits turned out to be fraud, over all evaluated days (aggregate only). "
+          "Pass the exact reason code from alert_detail.reasons.",
+          {"reason": "|".join(REASON_CODES)},
           f"""SELECT reason, SUM(hits) AS hits, SUM(fraud_hits) AS fraud_hits,
                      ROUND(SUM(fraud_hits) / NULLIF(SUM(hits), 0), 4) AS precision
-              FROM {DB}.EVAL.EVAL_RULE_PERFORMANCE WHERE reason = %(reason)s GROUP BY reason"""),
+              FROM {DB}.EVAL.EVAL_RULE_PERFORMANCE WHERE reason = %(reason)s GROUP BY reason""",
+          enums={"reason": REASON_CODES}),
     Query("rule_definitions",
           "The thresholds of every rule (rules-v1): what makes each reason code fire, and its action.",
           {}, ""),          # static: answered from rules_core, no SQL
@@ -154,8 +161,44 @@ def tool_schemas() -> list[dict]:
     return [{"type": "function", "function": {
         "name": q.name, "description": q.description,
         "parameters": {"type": "object", "additionalProperties": False, "required": list(q.params),
-                       "properties": {k: {"type": "string", "pattern": f"^{v}$"} for k, v in q.params.items()}}}}
+                       "properties": {k: ({"type": "string", "enum": list(q.enums[k])} if q.enums and k in q.enums
+                                          else {"type": "string", "pattern": f"^{v}$"})
+                                      for k, v in q.params.items()}}}}
         for q in QUERIES.values()]
+
+
+BASE_FIELDS = ("alert_id", "alert_type", "action", "reasons", "event_time", "amount", "merchant_id", "card_id",
+               "customer_id", "mcc", "channel", "status", "rules_version", "model_score")
+RULE_FIELDS = {
+    "VEL_5_IN_10M": ("card_txns_10m",),
+    "IMPOSSIBLE_TRAVEL": ("travel_km", "travel_gap_s", "travel_kmh", "lat", "lon"),
+    "AMOUNT_5X_NORM": ("amount_ratio", "baseline_mean", "baseline_source"),
+    "CARD_TEST_PROBE": ("card_probes_10m", "card_probe_declines_10m"),
+    "CARD_TEST_FOLLOWUP": ("card_probes_10m", "card_probe_declines_10m"),
+    "CARD_TEST_MERCHANT": ("distinct_cards", "decline_share"),
+}
+
+
+def relevant(row: dict) -> dict:
+    """alert_detail trimmed to what explains THIS alert: base facts + the features of the rules that fired.
+    (A card-testing alert shouldn't carry a meaningless travel speed into the explanation.)"""
+    reasons = row.get("reasons") or []
+    keep = set(BASE_FIELDS).union(*(RULE_FIELDS.get(r, ()) for r in reasons))
+    out = {k: v for k, v in row.items() if k in keep and v is not None}
+    if "model_score" in out:
+        out["model_score_note"] = "XGBoost shadow score, 0-1: context only, it does not decide the action"
+    return out
+
+
+def as_list(v):
+    """Snowflake ARRAY columns arrive as JSON text."""
+    if isinstance(v, str) and v.startswith("["):
+        import json
+        try:
+            return json.loads(v)
+        except ValueError:
+            return v
+    return v
 
 
 class SnowflakeRunner:
@@ -172,6 +215,12 @@ class SnowflakeRunner:
         try:
             cur.execute(QUERIES[name].sql, params)
             cols = [d[0].lower() for d in cur.description]
-            return [{c: plain(v) for c, v in zip(cols, row)} for row in cur.fetchall()]
+            rows = [{c: (as_list(plain(v)) if c in ("reasons", "card_ids") else plain(v)) for c, v in zip(cols, row)}
+                    for row in cur.fetchall()]
+            if name == "alert_detail":
+                rows = [relevant(r) for r in rows]
+            if name == "rule_track_record" and not rows:
+                rows = [{"reason": params["reason"], "note": "no evaluated hits for this rule yet: precision not available"}]
+            return rows
         finally:
             cur.close()

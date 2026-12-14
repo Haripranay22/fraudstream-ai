@@ -124,3 +124,21 @@ def test_same_query_twice_runs_once():
 
 def test_merchant_alert_detail_ignores_the_trigger_txns_card_features():
     assert "AND a.alert_type = 'txn'" in QUERIES["alert_detail"].sql
+
+
+def test_rule_track_record_only_accepts_real_reason_codes():
+    from explainer.queries import REASON_CODES
+    assert validate("rule_track_record", {"reason": "CARD_TEST_FOLLOWUP"})
+    with pytest.raises(ValueError):
+        validate("rule_track_record", {"reason": "Card recently tested"})
+    schema = next(t for t in tool_schemas() if t["function"]["name"] == "rule_track_record")
+    assert schema["function"]["parameters"]["properties"]["reason"]["enum"] == list(REASON_CODES)
+
+
+def test_alert_detail_is_trimmed_to_the_fired_rules():
+    from explainer.queries import relevant
+    row = {"alert_id": "txn:a", "reasons": ["CARD_TEST_FOLLOWUP"], "amount": 425.03, "travel_kmh": 0.22,
+           "card_probes_10m": 3, "amount_ratio": 1.37, "model_score": 0.0, "lat": None}
+    out = relevant(row)
+    assert "travel_kmh" not in out and "amount_ratio" not in out and out["card_probes_10m"] == 3
+    assert "model_score_note" in out
