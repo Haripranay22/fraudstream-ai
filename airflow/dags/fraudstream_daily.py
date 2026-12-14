@@ -1,6 +1,6 @@
 """Stage 4: the daily fraudstream pipeline (#103-#106).
 
-  ingest ─► profiles ─► score ─► backfill ─► load_snowflake ─► dbt_build
+  ingest ─► profiles ─► score ─► backfill ─► load_snowflake ─► model_scores ─► dbt_build
 
 Each task runs exactly the command you'd run by hand (`make spark JOB=...`, `make load`, `make dbt-build`), inside the
 orchestrator container (docker/orchestrator.Dockerfile, repo mounted at /app). The streaming jobs run in
@@ -56,6 +56,7 @@ with DAG(
     score = step("score", f"{SPARK} streaming/score_stream.py")
     backfill = step("backfill", "python3 -m batch.backfill")
     load = step("load_snowflake", "python3 -m loader.kafka_to_snowflake")
+    model_scores = step("model_scores", "python3 -m ml.score_batch")   # shadow scores; skips if no model (#113)
     dbt_build = step("dbt_build", "dbt build --project-dir dbt --profiles-dir dbt")
 
-    ingest >> profiles >> score >> backfill >> load >> dbt_build
+    ingest >> profiles >> score >> backfill >> load >> model_scores >> dbt_build

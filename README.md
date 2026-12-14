@@ -110,7 +110,7 @@ make dbt-build   # build + test all models (or run the dbt/ project inside Snowf
 
 ```
 fraudstream_daily (@daily, one run at a time, 1 retry)
-  ingest ─► profiles ─► score ─► backfill ─► load_snowflake ─► dbt_build
+  ingest ─► profiles ─► score ─► backfill ─► load_snowflake ─► model_scores ─► dbt_build
   (Spark, incremental from checkpoints)  (rules on missed txns) (Kafka → RAW)   (models + tests)
 ```
 One container (`docker/orchestrator.Dockerfile`: Spark + Airflow + dbt + Kafka/Snowflake clients) runs every step with the same command you'd run by hand.
@@ -135,7 +135,9 @@ analyst picks an alert ──► OpenAI (tool calling) ──► may ONLY call 6
 make explain ALERT=txn:<txn_id>   # one alert in the terminal
 make app                          # fraud alert desk: http://localhost:8501
 make app-demo                     # the same page on built-in sample alerts (no Snowflake/OpenAI)
+make spark JOB=ml/train.py && make model-scores && make dbt-build   # XGBoost shadow scores for every txn
 ```
+Each alert can be marked ✅ confirmed fraud / ❌ false positive / ❔ unsure (stored in Snowflake, evaluation only). The Performance tab shows recall, precision, missed fraud, rules vs XGBoost on held-out days, and analyst-confirmed precision.
 ![Fraud alert desk](docs/alert_desk.png)
 ![Performance tab](docs/performance_tab.png)
 The model never writes SQL and never sees a transaction's fraud label. Needs `OPENAI_API_KEY` (and optionally `OPENAI_MODEL`) in `.env`.

@@ -6,6 +6,7 @@ Run: make app        (Snowflake, http://localhost:8501)
 
 from __future__ import annotations
 
+import json
 import os
 
 import pandas as pd
@@ -17,6 +18,9 @@ from explainer.evidence import ACTION_LABEL, MCC_NAMES, REASON_NAMES, evidence, 
 load_dotenv()
 DEMO = os.environ.get("FRAUDSTREAM_DEMO") == "1"
 PACED_LATENCY = "p50 5.4 s · p95 8.3 s"     # measured on a paced replay (#96); a bulk load measures backlog instead
+MODEL = "data/models/xgb-v1"
+TEST_FROM_DAY = 29                           # the model's held-out days (#90): compare rules vs model only there
+DISPOSITIONS = {"confirmed_fraud": "✅ Confirmed fraud", "false_positive": "❌ False positive", "unsure": "❔ Unsure"}
 st.set_page_config(page_title="Fraud alert desk", page_icon="🛡️", layout="wide")
 st.markdown("""<style>
   .block-container {padding-top: 1.6rem; max-width: 1500px;}
@@ -72,11 +76,17 @@ def latest_alerts() -> pd.DataFrame:
 @st.cache_data(ttl=300)
 def performance() -> dict[str, pd.DataFrame]:
     if DEMO:
-        from explainer.demo_data import PERF
-        return {k: pd.DataFrame(v) for k, v in PERF.items()}
+        from explainer.demo_data import COMPARE, PERF
+        out = {k: pd.DataFrame(v) for k, v in PERF.items()}
+        out["compare"] = pd.DataFrame(COMPARE)
+        demo = st.session_state.get("demo_dispositions", {}).values()
+        out["dispositions"] = (pd.DataFrame(list(demo)).groupby("disposition").size().rename("alerts").reset_index()
+                               if demo else pd.DataFrame(columns=["disposition", "alerts"]))
+        return out
     from explainer import queries as q
     return {"totals": sql(q.APP_PERF_TOTALS), "rules": sql(q.APP_PERF_RULES), "patterns": sql(q.APP_PERF_PATTERNS),
-            "daily": sql(q.APP_PERF_DAILY), "model": sql(q.APP_PERF_MODEL)}
+            "daily": sql(q.APP_PERF_DAILY), "model": sql(q.APP_PERF_MODEL), "compare": sql(q.APP_PERF_COMPARE),
+            "dispositions": sql(q.APP_DISPOSITION_SUMMARY)}
 
 
 def ts(value) -> str:
@@ -193,6 +203,8 @@ def detail_panel(alert: pd.Series) -> None:
                     r["mcc"] = r["mcc"].map(lambda m: MCC_NAMES.get(str(m), m))
                     st.dataframe(r, hide_index=True, use_container_width=True)
 
+    disposition_box(alert["alert_id"])
+
     st.divider()
     if st.button("✨ Explain with AI", type="primary", use_container_width=True, key=f"explain:{alert['alert_id']}"):
         if DEMO:
@@ -217,6 +229,53 @@ def detail_panel(alert: pd.Series) -> None:
         clean = {k: (reasons_of(v) if k == "reasons" else ts(v) if k == "event_time" else v)
                  for k, v in d.items() if v is not None}
         st.json(clean)
+
+
+# ---- analyst feedback (#114) ---------------------------------------------------------------------------------
+
+def current_disposition(alert_id: str) -> dict | None:
+    if DEMO:
+        return st.session_state.get("demo_dispositions", {}).get(alert_id)
+    from explainer.queries import APP_DISPOSITION_GET, plain
+    cur = connection().cursor()
+    try:
+        cur.execute(APP_DISPOSITION_GET, {"alert_id": alert_id})
+        row = cur.fetchone()
+        return {c[0].lower(): plain(v) for c, v in zip(cur.description, row)} if row else None
+    finally:
+        cur.close()
+
+
+def save_disposition(alert_id: str, disposition: str, note: str) -> None:
+    analyst = os.environ.get("ANALYST_NAME") or os.environ.get("SNOWFLAKE_USER") or "analyst"
+    if DEMO:
+        st.session_state.setdefault("demo_dispositions", {})[alert_id] = {
+            "disposition": disposition, "note": note, "analyst": analyst, "decided_at": "just now"}
+        performance.clear()
+        return
+    from explainer.queries import APP_DISPOSITION_SAVE
+    cur = connection().cursor()
+    try:
+        cur.execute(APP_DISPOSITION_SAVE, {"alert_id": alert_id, "disposition": disposition, "note": note or None,
+                                           "analyst": analyst})
+    finally:
+        cur.close()
+    performance.clear()
+
+
+def disposition_box(alert_id: str) -> None:
+    """The analyst's verdict. Stored as a human label: evaluation only, never an input to scoring or the AI."""
+    st.markdown("**Your decision**")
+    now = current_disposition(alert_id)
+    if now:
+        st.caption(f"Recorded: {DISPOSITIONS.get(now['disposition'], now['disposition'])} by {now['analyst']} "
+                   f"({ts(now['decided_at'])})" + (f" · “{now['note']}”" if now.get("note") else ""))
+    note = st.text_input("Note (optional)", key=f"note:{alert_id}", placeholder="e.g. customer confirmed by phone")
+    cols = st.columns(3)
+    for col, (value, label) in zip(cols, DISPOSITIONS.items()):
+        if col.button(label, key=f"disp:{value}:{alert_id}", use_container_width=True):
+            save_disposition(alert_id, value, note)
+            st.rerun()
 
 
 # ---- performance ---------------------------------------------------------------------------------------------
@@ -271,12 +330,59 @@ def performance_tab() -> None:
         d2.markdown("**Daily share of txns flagged** (budget: 3%, #62)")
         d2.line_chart(daily["intervention_rate"].rename("txns flagged"), height=220)
 
-    scored = int(p["model"].iloc[0]["scored_by_model"]) if not p["model"].empty else 0
-    if scored:
-        st.caption(f"XGBoost shadow score present on {scored:,} transactions.")
-    else:
-        st.warning("No XGBoost shadow scores in Snowflake yet: the stream ran without a trained model. "
-                   "Offline comparison: reports/rules_vs_model.md (model 89% of fraud $ vs rules 64%).")
+    model_comparison(p)
+    analyst_summary(p["dispositions"])
+
+
+def model_thresholds() -> dict | None:
+    if DEMO:
+        return {"decline": 0.93, "step_up": 0.75}
+    try:
+        with open(f"{MODEL}.meta.json") as f:
+            return json.load(f)["thresholds"]
+    except (OSError, KeyError, ValueError):
+        return None
+
+
+def model_comparison(p: dict) -> None:
+    st.markdown("#### Rules vs XGBoost (shadow) on the same labels")
+    c = p["compare"]
+    th = model_thresholds()
+    if c.empty or th is None:
+        st.warning("No XGBoost shadow scores yet. Train the model (`make spark JOB=ml/train.py`), then "
+                   "`make model-scores` and `make dbt-build`.")
+        return
+    c = c.copy()
+    c["event_date"] = pd.to_datetime(c["event_date"])
+    day = (c["event_date"] - c["event_date"].min()).dt.days + 1
+    held_out = c[day >= TEST_FROM_DAY] if (day >= TEST_FROM_DAY).any() else c
+    model_flag = held_out["model_score"].astype(float) >= th["step_up"]
+    rows = {}
+    for name, flag in (("Rules v1", held_out["intervened"].astype(bool)), ("XGBoost", model_flag),
+                       ("Rules + XGBoost", held_out["intervened"].astype(bool) | model_flag)):
+        fraud, amt = held_out["is_fraud"].astype(bool), held_out["amount"].astype(float)
+        rows[name] = {"Fraud $ caught": f"{amt[flag & fraud].sum() / max(amt[fraud].sum(), 1):.0%}",
+                      "Fraud txns caught": f"{(flag & fraud).sum() / max(fraud.sum(), 1):.0%}",
+                      "Precision": f"{(flag & fraud).sum() / max(flag.sum(), 1):.0%}",
+                      "Txns flagged": f"{flag.mean():.2%}"}
+    st.dataframe(pd.DataFrame(rows).T, use_container_width=True)
+    st.caption(f"Held-out days only ({len(held_out):,} txns; the model never trained on them). XGBoost flags = "
+               f"score ≥ {th['step_up']:.2f} (its step-up threshold). It runs in shadow mode: it doesn't decide yet.")
+
+
+def analyst_summary(d: pd.DataFrame) -> None:
+    st.markdown("#### Analyst decisions")
+    if d.empty:
+        st.caption("No decisions yet: open an alert and mark it ✅ / ❌ / ❔.")
+        return
+    counts = {r["disposition"]: int(r["alerts"]) for _, r in d.iterrows()}
+    fraud, fp = counts.get("confirmed_fraud", 0), counts.get("false_positive", 0)
+    a1, a2, a3 = st.columns(3)
+    a1.metric("✅ Confirmed fraud", fraud)
+    a2.metric("❌ False positives", fp)
+    a3.metric("Analyst-confirmed precision", f"{fraud / (fraud + fp):.0%}" if fraud + fp else "—")
+    st.caption("Human labels from this desk (RAW.ANALYST_DISPOSITIONS). Evaluation only: never fed to the rules, "
+               "the model or the AI.")
 
 
 # ---- page ----------------------------------------------------------------------------------------------------

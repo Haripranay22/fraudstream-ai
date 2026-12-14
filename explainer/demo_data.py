@@ -71,5 +71,12 @@ PERF = {
     "daily": [{"event_date": f"2026-09-{d:02d}", "dollar_recall": 0.55 + 0.1 * ((d * 7) % 5) / 4,
                "intervention_rate": 0.008 + 0.004 * ((d * 3) % 4) / 3, "total_cost": 3000 + 150 * (d % 6)}
               for d in range(4, 31)],
-    "model": [{"scored_by_model": 0}],
+    "model": [{"scored_by_model": 185571}],
 }
+
+import random as _r
+_r.seed(1)
+COMPARE = [{"event_date": f"2026-10-{d:02d}", "is_fraud": f, "amount": round(_r.uniform(5, 900), 2),
+            "intervened": f and _r.random() < 0.6 or (not f and _r.random() < 0.01),
+            "model_score": _r.uniform(0.75, 1.0) if f and _r.random() < 0.85 else _r.uniform(0, 0.8)}
+           for d in range(1, 13) for f in [True] * 25 + [False] * 1500]

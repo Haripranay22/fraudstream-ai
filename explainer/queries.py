@@ -93,6 +93,17 @@ FROM {DB}.EVAL.EVAL_TRANSACTIONS WHERE is_fraud GROUP BY fraud_pattern ORDER BY 
 APP_PERF_DAILY = f"""SELECT event_date, dollar_recall, intervention_rate, total_cost
 FROM {DB}.EVAL.EVAL_DAILY_KPIS WHERE fraud_txns > 0 ORDER BY event_date"""
 APP_PERF_MODEL = f"""SELECT COUNT(model_score) AS scored_by_model FROM {DB}.MARTS.FCT_TRANSACTIONS"""
+APP_PERF_COMPARE = f"""SELECT event_date, is_fraud, amount, intervened, model_score
+FROM {DB}.EVAL.EVAL_TRANSACTIONS WHERE model_score IS NOT NULL"""
+APP_DISPOSITION_SAVE = f"""INSERT INTO {DB}.RAW.ANALYST_DISPOSITIONS (alert_id, disposition, note, analyst, decided_at)
+SELECT %(alert_id)s, %(disposition)s, %(note)s, %(analyst)s, SYSDATE()"""
+APP_DISPOSITION_GET = f"""SELECT disposition, note, analyst, decided_at FROM {DB}.RAW.ANALYST_DISPOSITIONS
+WHERE alert_id = %(alert_id)s ORDER BY decided_at DESC LIMIT 1"""
+APP_DISPOSITION_SUMMARY = f"""WITH latest AS (
+  SELECT d.alert_id, d.disposition, a.reasons FROM {DB}.RAW.ANALYST_DISPOSITIONS d
+  LEFT JOIN {DB}.MARTS.FCT_ALERTS a USING (alert_id)
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY d.alert_id ORDER BY d.decided_at DESC) = 1)
+SELECT disposition, COUNT(*) AS alerts FROM latest GROUP BY disposition"""
 
 
 def rule_definitions() -> list[dict]:

@@ -2,7 +2,7 @@
 -include .env
 export
 
-.PHONY: up down logs ps clean topics produce check test spark spark-test check-scored load dbt-build airflow-up airflow-down airflow-run explain app app-demo
+.PHONY: up down logs ps clean topics produce check test spark spark-test check-scored load dbt-build airflow-up airflow-down airflow-run explain app app-demo model-scores
 
 # On Windows, plain `bash` resolves to the WSL launcher (System32\bash.exe); use Git Bash instead
 ifeq ($(OS),Windows_NT)
@@ -74,3 +74,6 @@ app:          ## Stage 5: fraud alert desk (alerts + why + AI explanation) at ht
 
 app-demo:     ## Stage 5: same page on built-in sample alerts (no Snowflake/OpenAI needed)
 	FRAUDSTREAM_DEMO=1 $(PY) -m streamlit run explainer/app.py
+
+model-scores: ## shadow-score every txn in Snowflake with the trained model (after make spark JOB=ml/train.py)
+	docker compose --profile airflow run --rm --no-deps --entrypoint python3 airflow -m ml.score_batch

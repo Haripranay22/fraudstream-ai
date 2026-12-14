@@ -17,3 +17,9 @@ sources:
       - name: kafka_alerts
         identifier: KAFKA_ALERTS
         description: alerts (txn + merchant), #84-#85.
+      - name: model_scores
+        identifier: MODEL_SCORES
+        description: Batch shadow scores (ml/score_batch.py, #113), one row per txn per model version.
+      - name: analyst_dispositions
+        identifier: ANALYST_DISPOSITIONS
+        description: "Analyst decisions from the alert desk (#114). Human labels, evaluation only, never scoring input."

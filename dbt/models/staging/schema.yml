@@ -44,3 +44,14 @@ models:
       - name: alert_type
         data_tests:
           - accepted_values: {arguments: {values: ['txn', 'merchant']}}
+  - name: stg_model_scores
+    columns:
+      - name: txn_id
+        data_tests: [unique, not_null]
+  - name: stg_dispositions
+    columns:
+      - name: alert_id
+        data_tests: [unique, not_null]
+      - name: disposition
+        data_tests:
+          - accepted_values: {arguments: {values: ['confirmed_fraud', 'false_positive', 'unsure']}}
