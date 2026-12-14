@@ -57,6 +57,6 @@ with DAG(
     backfill = step("backfill", "python3 -m batch.backfill")
     load = step("load_snowflake", "python3 -m loader.kafka_to_snowflake")
     model_scores = step("model_scores", "python3 -m ml.score_batch")   # shadow scores; skips if no model (#113)
-    dbt_build = step("dbt_build", "dbt build --project-dir dbt --profiles-dir dbt")
+    dbt_build = step("dbt_build", "dbt build --no-partial-parse --project-dir dbt --profiles-dir dbt")
 
     ingest >> profiles >> score >> backfill >> load >> model_scores >> dbt_build

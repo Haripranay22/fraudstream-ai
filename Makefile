@@ -54,7 +54,7 @@ load:      ## Stage 3: push new Kafka messages to Snowflake RAW (needs SNOWFLAKE
 	$(PY) -m loader.kafka_to_snowflake
 
 dbt-build: ## Stage 3: run + test the dbt models locally (or run them inside Snowflake Workspaces)
-	$(PY) -m dbt.cli.main build --project-dir dbt --profiles-dir dbt
+	$(PY) -m dbt.cli.main build --no-partial-parse --project-dir dbt --profiles-dir dbt
 
 airflow-up:   ## Stage 4: start Airflow (UI http://localhost:8081, no login locally)
 	docker compose --profile airflow up -d --build airflow
