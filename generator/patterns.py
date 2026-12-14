@@ -211,6 +211,8 @@ class Injector:
             amount = self.tr.category_mean(cust.customer_id, mcc) * uniform(self.rng, c["amount_mult"])
             out.append(self._fraud(self.tr.make_event(card, m, amount, t, "fraud"), attack_id, len(out) + 1))
             t += timedelta(minutes=uniform(self.rng, c["gap_min"]))
+        if len(out) < c["txns"]["min"]:
+            return [], None   # the injector counts a failure and draws another attack
         return out, None
 
     def card_testing(self, attack_id: str) -> tuple[list[Event], str]:

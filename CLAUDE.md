@@ -12,7 +12,7 @@ Python → Kafka (Docker, KRaft) → Spark Structured Streaming (local PySpark) 
 ## Rules
 - Ground-truth labels go ONLY to topic `fraud.labels`, never into `transactions.raw` (no leakage).
 - Topics: transactions.raw, fraud.labels, transactions.scored, alerts.
-- Fraud patterns: velocity burst, impossible travel, amount spike, card testing. Each is labeled with `fraud_pattern`.
+- Fraud patterns: velocity burst, impossible travel, amount spike, card testing, account takeover (#116: matches no rule on purpose, so it has no reason code). Each is labeled with `fraud_pattern`.
 - Every rule emits a reason code.
 - The LLM explainer uses only numbers returned by whitelisted SQL queries.
 - No secrets in code; use .env (gitignored).

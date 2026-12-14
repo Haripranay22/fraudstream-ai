@@ -84,8 +84,8 @@ traffic:
     prob_per_day: 0.02
     mall: { txns: { min: 3, max: 6 }, gap_s: { min: 180, max: 720 }, mccs: ["5311", "5812", "5411", "5732"] }
     app:  { txns: { min: 3, max: 6 }, gap_s: { min: 30, max: 180 },  mccs: ["5815"] }
-  # Harder look-alikes (#116, review #1): legit behavior that trips the rules. Own RNG stream, so the
-  # traffic above stays the same.
+  # Harder look-alikes (#116, review #1): legit behavior that trips the rules. Who gets which habit comes from its
+  # own RNG stream and runs after base traffic, so base legit traffic is unchanged (fraud draws do shift).
   shared_cards:                      # a family member uses the same card in another city: legit "impossible travel"
     customer_share: 0.01
     min_distance_km: 1000

@@ -1,5 +1,7 @@
 # Rules evaluation (rules-v1, 2.08)
 
+> **Pre-#116 data.** Measured before the harder data (look-alikes, account takeover, label noise). Regenerate after a full re-run.
+
 Synthetic data, seed 42, 42 simulated days, 1.5% fraud (oversampled, #28). Labels are instant (#39).
 Thresholds of v1 were set looking at all days: **only TEST days (29-42) are held out.**
 Denominator = every labeled fraud txn, scored or not (#72). Costs and limits: decision #62.

@@ -1,5 +1,7 @@
 # Rules vs XGBoost (2.10)
 
+> **Pre-#116 data.** Measured before the harder data (look-alikes, account takeover, label noise). Regenerate after a full re-run.
+
 Held-out TEST days 29-42. Model `xgb-v1` trained on days 4-21, thresholds on days 22-28 (decline >= 0.927, step-up >= 0.750, #92). Costs: #62 + step-up stops 80% of fraud (#93), both **assumptions** (see the sensitivity table).
 
 **Read with care.** (1) Not a clean A/B: rules v1's thresholds were set looking at all days, TEST included (#88), so its TEST numbers are partly in-sample, which flatters the rules; the model's thresholds come from VALID only. (2) The model has no review tier (#92), so `review_cases_per_day` = 0 by design. (3) rules + model = the stronger action of the two per txn, plus the rules' merchant alerts. (4) Synthetic data at 1.5% fraud: the model recovers the generator's injected patterns, and precision / false alarms per fraud would be ~10x worse at a real 0.1-0.2%. (5) One seed, 14 TEST days: per-pattern attack recall rests on ~40-50 attacks each, no confidence intervals.

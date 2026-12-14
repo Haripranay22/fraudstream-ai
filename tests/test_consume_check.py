@@ -9,7 +9,7 @@ from generator.entities import load_config
 from generator.patterns import generate
 from generator.producer import build_schedule, encode
 from streaming.schemas import TOPIC_LABELS, TOPIC_RAW
-from tests.consume_check import Tally, checks, consume, per_pattern
+from tests.consume_check import Tally, checks, consume, expected_label_rate, per_pattern
 
 
 @pytest.fixture(scope="module")
@@ -339,3 +339,9 @@ def test_main_resume_skips_whole_topic_checks(monkeypatch, msgs, capsys):
     spy = CommitSpy(logs_of([m for m in msgs[:100] if m[0] == TOPIC_RAW]))   # would fail the checks
     assert run_main(monkeypatch, spy, ["--resume"]) == 0
     assert "PASS" not in capsys.readouterr().out and spy.calls == ["commit", "close"]
+
+
+def test_expected_label_rate_adds_false_labels_and_drops_unreported():
+    c = {"fraud": {"target_share": 0.02}, "traffic": {"decline_rate": 0.0},
+         "labels": {"unreported_attack_share": 0.5, "false_label_share": 0.01}}
+    assert expected_label_rate(c) == pytest.approx(0.02 * 0.5 + 0.98 * 0.01)

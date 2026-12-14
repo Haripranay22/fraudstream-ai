@@ -130,7 +130,7 @@ def expected_label_rate(cfg: dict) -> float:
     """Share of txns with a label once label noise is in (#116): reported fraud + false labels on approved legit."""
     fraud, lc = cfg["fraud"]["target_share"], cfg["labels"]
     approved_legit = (1 - fraud) * (1 - cfg["traffic"]["decline_rate"])
-    return fraud * (1 - lc.get("unreported_attack_share", 0)) + approved_legit * lc.get("false_label_share", 0)
+    return fraud * (1 - lc["unreported_attack_share"]) + approved_legit * lc["false_label_share"]
 
 
 def checks(t: Tally, cfg: dict) -> list[tuple[str, bool, str]]:

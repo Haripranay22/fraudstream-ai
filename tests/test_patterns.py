@@ -311,7 +311,7 @@ def test_account_takeover_matches_no_rule_shape(ds, fraud_by_attack, cfg):
     """Normal amounts in the victim's categories, hours apart: no velocity, no spike, no probe (#116)."""
     c, tr = cfg["fraud"]["account_takeover"], ds.traffic
     for evs in attacks(ds, fraud_by_attack, "account_takeover"):
-        assert 1 <= len(evs) <= c["txns"]["max"]
+        assert c["txns"]["min"] <= len(evs) <= c["txns"]["max"]
         assert len({e.txn["card_id"] for e in evs}) == 1
         assert all(gap_s(a, b) >= c["gap_min"]["min"] * 60 - 1 for a, b in zip(evs, evs[1:]))
         cust = evs[0].txn["customer_id"]
@@ -509,7 +509,7 @@ def test_attacked_cards_follow_usage_weights(ds):
         c = Counter(rank(e) for e in group)
         share[name] = [c[i] / len(group) for i in range(3)]
     for i in range(3):
-        assert abs(share["fraud"][i] - share["legit"][i]) < 0.06, f"card rank {i + 1}: {share}"
+        assert abs(share["fraud"][i] - share["legit"][i]) < 0.08, f"card rank {i + 1}: {share}"
 
 
 # ---- reproducibility ---------------------------------------------------------

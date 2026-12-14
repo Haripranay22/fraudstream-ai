@@ -318,16 +318,14 @@ class Traffic:
 
 
 class Lookalikes:
-    """Harder legit behavior that trips the rules (#116). Uses its own RNG, so the base traffic is unchanged.
+    """Harder legit behavior that trips the rules (#116). Generator-only, tagged by Event.kind.
 
-    Who has which habit lives only here (generator-only), like spend profiles.
+    Who gets which habit comes from its own RNG; merchant/amount/txn-id draws still use the traffic RNG.
+    It runs after base traffic, so base legit events are unchanged, but the attacks drawn later shift.
     """
 
     def __init__(self, tr: Traffic, rng: random.Random):
         self.tr, self.rng = tr, rng
-        self.shared_city: dict[str, str] = {}        # card_id -> the second holder's city
-        self.billing_day: dict[str, int] = {}        # customer_id -> day of month
-        self.big_buyers: list[str] = []
 
     def _some(self, share: float) -> list[Customer]:
         return [c for c in self.tr.world.customers if self.rng.random() < share]
@@ -350,7 +348,6 @@ class Lookalikes:
             if not far:
                 continue
             card, city = tr.cards_of[cust.customer_id][0], rng.choice(far)
-            self.shared_city[card.card_id] = city
             rate = uniform(rng, c["txns_per_day"])
             for midnight in self._local_midnights():
                 for _ in range(poisson(rng, rate)):
@@ -376,7 +373,6 @@ class Lookalikes:
                     subs.append((m, round(uniform(rng, c["price"]), 2)))
             card = tr.pick_card(cust.customer_id)
             day = rng.randint(1, 28)
-            self.billing_day[cust.customer_id] = day
             for midnight in self._local_midnights():
                 if midnight.day != day:
                     continue
@@ -392,7 +388,7 @@ class Lookalikes:
         tr, rng, c = self.tr, self.rng, self.tr.t["big_buy"]
         out = []
         for cust in self._some(c["customer_share"]):
-            for _ in range(20):
+            for _ in range(20):   # a home-city moment with a merchant in the category; rarely fails -> no big buy
                 midnight = rng.choice(self._local_midnights())
                 hour = rng.choices(range(24), weights=tr.t["hourly_weights"])[0]
                 ts = tr.local_to_utc(cust.home_city, midnight, hour * 3600 + rng.uniform(0, 3600))
@@ -400,8 +396,8 @@ class Lookalikes:
                 m = tr.pick_merchant(cust, mcc)
                 if m and tr.where(cust, ts) == cust.home_city:
                     amount = tr.category_mean(cust.customer_id, mcc) * uniform(rng, c["mult"])
+                    # approved: a planned buy the customer expects (the bank's own rules can still step it up)
                     out.append(tr.make_event(tr.pick_card(cust.customer_id), m, amount, ts, "big_buy", "approved"))
-                    self.big_buyers.append(cust.customer_id)
                     break
         return out
 

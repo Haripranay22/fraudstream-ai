@@ -9,7 +9,7 @@ Status: Stages 1-4 built and verified on a real Snowflake account; Stage 5 (AI e
 ```
 generator (simulated clock)          Kafka (KRaft, 1 broker, 3 partitions per topic)
   customers, cards, merchants   ──►  transactions.raw   key = card_id   (no labels, ever)
-  legit traffic + 4 attacks     ──►  fraud.labels       key = txn_id    (training/eval only)
+  legit traffic + 5 attacks     ──►  fraud.labels       key = txn_id    (training/eval only)
                                      transactions.scored, alerts        (Stage 2)
                                           │
                      tests/consume_check.py: reads both back, joins on txn_id, checks
@@ -155,8 +155,9 @@ All data is synthetic, made by `generator/` (run `python -m generator.patterns` 
 | `impossible_travel` | A cloned card is used in a store ≥ 1,000 km from where the real card was just used |
 | `amount_spike` | One purchase at 4–12× what the customer normally spends in that category |
 | `card_testing` | Tiny probes with heavy declines: several on one card (sometimes followed by a cash-out), or many cards at one merchant |
+| `account_takeover` | A stolen login: 3–6 normal-sized purchases in the victim's usual categories, hours apart. Matches no rule on purpose (#116) |
 
-Legit traffic includes look-alikes for each pattern: rapid purchase sprees, real trips, 2–5× splurges, 3% declines. 2% of all transactions arrive late, fraud and legit alike. No single field identifies fraud on its own; `tests/test_patterns.py` checks this.
+Legit traffic includes look-alikes for each pattern: rapid purchase sprees, real trips, 2–5× splurges, 3% declines, and since #116 shared cards used in another city, subscription billing-day bursts and once-a-year 8–20× big buys. Labels are noisy like real chargebacks: 5% of attacks are never reported and some legit txns are disputed as fraud (#116). 2% of all transactions arrive late, fraud and legit alike. No single field identifies fraud on its own; `tests/test_patterns.py` checks this.
 
 ### What gets published
 - **`transactions.raw`**: `txn_id, card_id, customer_id, merchant_id, mcc, amount, currency, channel, lat, lon, status, event_time`. `lat`/`lon` are the merchant's location (null online). Times are ISO-8601 UTC.
