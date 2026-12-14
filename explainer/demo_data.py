@@ -54,3 +54,22 @@ def runner(name: str, params: dict) -> list[dict]:
     if name == "card_recent_txns":
         return RECENT
     return []
+
+PERF = {
+    "totals": [{"txns": 185571, "fraud_txns": 2787, "fraud_caught": 1540, "fraud_usd": 412350.0,
+                "fraud_caught_usd": 265100.0, "flagged": 1696, "good_customers_flagged": 795,
+                "first_day": "2026-09-01", "last_day": "2026-10-12"}],
+    "rules": [{"reason": "VEL_5_IN_10M", "hits": 885, "fraud_hits": 576, "precision": 0.651},
+              {"reason": "AMOUNT_5X_NORM", "hits": 477, "fraud_hits": 134, "precision": 0.281},
+              {"reason": "CARD_TEST_FOLLOWUP", "hits": 163, "fraud_hits": 34, "precision": 0.209},
+              {"reason": "CARD_TEST_PROBE", "hits": 109, "fraud_hits": 102, "precision": 0.936},
+              {"reason": "IMPOSSIBLE_TRAVEL", "hits": 102, "fraud_hits": 91, "precision": 0.892}],
+    "patterns": [{"fraud_pattern": "amount_spike", "fraud_txns": 168, "caught": 134, "fraud_usd": 160000.0, "caught_usd": 138000.0},
+                 {"fraud_pattern": "card_testing", "fraud_txns": 1308, "caught": 139, "fraud_usd": 61000.0, "caught_usd": 39000.0},
+                 {"fraud_pattern": "impossible_travel", "fraud_txns": 148, "caught": 91, "fraud_usd": 39000.0, "caught_usd": 24000.0},
+                 {"fraud_pattern": "velocity_burst", "fraud_txns": 1163, "caught": 537, "fraud_usd": 152350.0, "caught_usd": 64100.0}],
+    "daily": [{"event_date": f"2026-09-{d:02d}", "dollar_recall": 0.55 + 0.1 * ((d * 7) % 5) / 4,
+               "intervention_rate": 0.008 + 0.004 * ((d * 3) % 4) / 3, "total_cost": 3000 + 150 * (d % 6)}
+              for d in range(4, 31)],
+    "model": [{"scored_by_model": 0}],
+}

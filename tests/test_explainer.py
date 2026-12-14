@@ -93,3 +93,34 @@ def test_ungrounded_answer_gets_one_retry_then_is_flagged():
     assert out["ungrounded"] == [] and out["answer"] == "Declined: 1,507 km apart."
     still_bad = explain("txn:t1", runner, FakeOpenAI(["12 frauds.", "Still 12 frauds."]))
     assert still_bad["ungrounded"] == ["12"]
+
+
+def test_reliability_claims_need_a_number():
+    from explainer.grounding import unbacked_claims
+    assert unbacked_claims("This rule is reliable. It fired on 6 txns.") == ["This rule is reliable."]
+    assert unbacked_claims("The rule is right 65% of the time, so it is fairly reliable.") == []
+    assert unbacked_claims("Its precision is not available.") == []
+
+
+def test_same_query_twice_runs_once():
+    calls = []
+
+    def counting_runner(name, params):
+        calls.append(name)
+        return [{"x": 1}]
+
+    class Twice(FakeOpenAI):
+        def create(self, **kw):
+            self.calls.append(kw)
+            if len(self.calls) == 1:
+                tc = [NS(id=f"c{i}", function=NS(name="alert_detail", arguments=json.dumps({"alert_id": "txn:t1"})))
+                      for i in range(2)]
+                return NS(choices=[NS(message=NS(content=None, tool_calls=tc))])
+            return NS(choices=[NS(message=NS(content="ok", tool_calls=None))])
+
+    out = explain("txn:t1", counting_runner, Twice([]))
+    assert calls == ["alert_detail"] and len(out["queries"]) == 1
+
+
+def test_merchant_alert_detail_ignores_the_trigger_txns_card_features():
+    assert "AND a.alert_type = 'txn'" in QUERIES["alert_detail"].sql

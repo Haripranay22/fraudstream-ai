@@ -1,7 +1,7 @@
-"""5.04 Fraud alert desk (#111): click an alert -> why it fired (from the data) -> optional AI explanation.
+"""5.04 Fraud alert desk (#111, #112): alerts -> why it fired -> optional AI explanation, plus a Performance tab.
 
 Run: make app        (Snowflake, http://localhost:8501)
-     make app-demo   (built-in sample alerts, no Snowflake or OpenAI needed)
+     make app-demo   (built-in sample data, no Snowflake or OpenAI needed)
 """
 
 from __future__ import annotations
@@ -16,10 +16,12 @@ from explainer.evidence import ACTION_LABEL, MCC_NAMES, REASON_NAMES, evidence, 
 
 load_dotenv()
 DEMO = os.environ.get("FRAUDSTREAM_DEMO") == "1"
+PACED_LATENCY = "p50 5.4 s · p95 8.3 s"     # measured on a paced replay (#96); a bulk load measures backlog instead
 st.set_page_config(page_title="Fraud alert desk", page_icon="🛡️", layout="wide")
 st.markdown("""<style>
   .block-container {padding-top: 1.6rem; max-width: 1500px;}
   div[data-testid="stMetric"] {background: rgba(128,128,128,0.08); border-radius: 10px; padding: 10px 14px;}
+  div[data-testid="stMetricValue"] {font-size: 1.6rem;}
   .why {border-left: 4px solid #f0a020; padding: 6px 12px; margin: 6px 0; background: rgba(240,160,32,0.07);
         border-radius: 0 8px 8px 0;}
   .why b {display: block; margin-bottom: 2px;}
@@ -43,22 +45,47 @@ def runner():
     return SnowflakeRunner(connection())
 
 
+def sql(query: str) -> pd.DataFrame:
+    from explainer.queries import plain
+    cur = connection().cursor()
+    try:
+        cur.execute(query)
+        cols = [d[0].lower() for d in cur.description]
+        return pd.DataFrame([{c: plain(v) for c, v in zip(cols, r)} for r in cur.fetchall()], columns=cols)
+    finally:
+        cur.close()
+
+
 @st.cache_data(ttl=60)
 def latest_alerts() -> pd.DataFrame:
     if DEMO:
         from explainer.demo_data import ALERTS
-        rows = ALERTS
+        df = pd.DataFrame(ALERTS)
     else:
-        from explainer.queries import APP_LATEST_ALERTS, plain
-        cur = connection().cursor()
-        cur.execute(APP_LATEST_ALERTS)
-        cols = [d[0].lower() for d in cur.description]
-        rows = [{c: plain(v) for c, v in zip(cols, r)} for r in cur.fetchall()]
-    df = pd.DataFrame(rows)
-    if df.empty:
-        return df
-    df["reason_list"] = df["reasons"].map(reasons_of)
+        from explainer.queries import APP_LATEST_ALERTS
+        df = sql(APP_LATEST_ALERTS)
+    if not df.empty:
+        df["reason_list"] = df["reasons"].map(reasons_of)
     return df
+
+
+@st.cache_data(ttl=300)
+def performance() -> dict[str, pd.DataFrame]:
+    if DEMO:
+        from explainer.demo_data import PERF
+        return {k: pd.DataFrame(v) for k, v in PERF.items()}
+    from explainer import queries as q
+    return {"totals": sql(q.APP_PERF_TOTALS), "rules": sql(q.APP_PERF_RULES), "patterns": sql(q.APP_PERF_PATTERNS),
+            "daily": sql(q.APP_PERF_DAILY), "model": sql(q.APP_PERF_MODEL)}
+
+
+def ts(value) -> str:
+    """Timestamps to the second (no microseconds)."""
+    return str(value)[:19].replace("T", " ") if value is not None else "—"
+
+
+def money(a) -> str:
+    return "—" if a is None or pd.isna(a) else (f"${a:,.0f}" if abs(a) >= 1000 else f"${a:,.2f}")
 
 
 def table_view(df: pd.DataFrame) -> pd.DataFrame:
@@ -66,90 +93,108 @@ def table_view(df: pd.DataFrame) -> pd.DataFrame:
         "When": pd.to_datetime(df["event_time"]).dt.strftime("%b %d %H:%M"),
         "Action": df["action"].map(ACTION_LABEL).fillna(df["action"]),
         "Why": df["reason_list"].map(lambda rs: ", ".join(REASON_NAMES.get(r, r) for r in rs)),
-        "Amount": df["amount"].map(lambda a: f"${a:,.2f}" if pd.notna(a) else "—"),
+        "Amount": df["amount"].map(money),
         "Card / merchant": df["entity_id"],
     })
 
 
-# ---- page ----------------------------------------------------------------------------------------------------
+# ---- alert desk ----------------------------------------------------------------------------------------------
 
-st.title("🛡️ Fraud alert desk")
-st.caption(("SAMPLE DATA (demo mode). " if DEMO else "")
-           + "Synthetic transactions scored by the streaming rules. Click an alert to see why it fired.")
+def alert_desk() -> None:
+    alerts = latest_alerts()
+    if alerts.empty:
+        st.info("No alerts in Snowflake yet: run the pipeline (make airflow-run).")
+        return
 
-alerts = latest_alerts()
-if alerts.empty:
-    st.info("No alerts in Snowflake yet: run the pipeline (make airflow-run).")
-    st.stop()
+    f1, f2 = st.columns(2)
+    actions = f1.multiselect("Action", ["decline", "step_up", "review"], format_func=lambda a: ACTION_LABEL[a])
+    all_reasons = sorted({r for rs in alerts["reason_list"] for r in rs})
+    reasons = f2.multiselect("Reason", all_reasons, format_func=lambda r: REASON_NAMES.get(r, r))
+    view = alerts
+    if actions:
+        view = view[view["action"].isin(actions)]
+    if reasons:
+        view = view[view["reason_list"].map(lambda rs: bool(set(rs) & set(reasons)))]
+    view = view.reset_index(drop=True)
 
-k1, k2, k3, k4 = st.columns(4)
-k1.metric("Latest alerts", len(alerts))
-k2.metric("🔴 Declines", int((alerts["action"] == "decline").sum()))
-k3.metric("🟠 Step-ups", int((alerts["action"] == "step_up").sum()))
-k4.metric("🟡 Reviews", int((alerts["action"] == "review").sum()))
-
-f1, f2 = st.columns(2)
-actions = f1.multiselect("Action", ["decline", "step_up", "review"], format_func=lambda a: ACTION_LABEL[a])
-all_reasons = sorted({r for rs in alerts["reason_list"] for r in rs})
-reasons = f2.multiselect("Reason", all_reasons, format_func=lambda r: REASON_NAMES.get(r, r))
-view = alerts
-if actions:
-    view = view[view["action"].isin(actions)]
-if reasons:
-    view = view[view["reason_list"].map(lambda rs: bool(set(rs) & set(reasons)))]
-view = view.reset_index(drop=True)
-
-left, right = st.columns([5, 6], gap="large")
-with left:
-    st.subheader(f"Alerts ({len(view)})")
-    st.caption("Click a row to open it.")
-    event = st.dataframe(table_view(view), hide_index=True, use_container_width=True,
-                         height=min(600, 38 + 35 * len(view)),
-                         on_select="rerun", selection_mode="single-row", key="alerts")
-    picked = event.selection.rows[0] if event.selection.rows else 0
-
-with right:
+    k1, k2, k3, k4 = st.columns(4)        # counts follow the filters (bug 5)
+    k1.metric("Alerts shown" + (" (filtered)" if actions or reasons else ""), len(view))
+    k2.metric("🔴 Declines", int((view["action"] == "decline").sum()))
+    k3.metric("🟠 Step-ups", int((view["action"] == "step_up").sum()))
+    k4.metric("🟡 Reviews", int((view["action"] == "review").sum()))
     if view.empty:
         st.info("No alerts match the filters.")
-        st.stop()
-    alert = view.iloc[picked]
+        return
+
+    left, right = st.columns([5, 6], gap="large")
+    with left:
+        st.subheader("Alerts")
+        st.caption("Click a row to open it.")
+        # The selection is remembered by alert_id, not row position (bugs 1-2): a new table per filter combination,
+        # so a stale row number from another filter can never point at a different alert or past the end.
+        table_key = "alerts:" + "|".join(actions) + "#" + "|".join(reasons)
+        event = st.dataframe(table_view(view), hide_index=True, use_container_width=True,
+                             height=min(600, 38 + 35 * len(view)),
+                             on_select="rerun", selection_mode="single-row", key=table_key)
+        rows = event.selection.rows
+        if rows and rows[0] < len(view):
+            st.session_state["selected_alert"] = view.loc[rows[0], "alert_id"]
+    selected = st.session_state.get("selected_alert")
+    if selected not in set(view["alert_id"]):
+        selected = view.loc[0, "alert_id"]
+    alert = view[view["alert_id"] == selected].iloc[0]
+
+    with right:
+        detail_panel(alert)
+
+
+def detail_panel(alert: pd.Series) -> None:
     run = runner()
     rows = run("alert_detail", {"alert_id": alert["alert_id"]})
-    d = rows[0] if rows else {}
+    d = dict(rows[0]) if rows else {}
+    is_merchant = alert["alert_type"] == "merchant"
     reason_list = alert["reason_list"]
 
     st.subheader(f"{ACTION_LABEL.get(alert['action'], alert['action'])} · "
                  + ", ".join(REASON_NAMES.get(r, r) for r in reason_list))
-    where = [f"${d['amount']:,.2f}" if d.get("amount") is not None else None,
-             MCC_NAMES.get(str(d.get("mcc")), None),
-             d.get("channel", "").replace("_", "-") if d.get("channel") else None,
-             f"at {d['merchant_id']}" if d.get("merchant_id") else None,
-             str(d.get("event_time") or alert["event_time"])]
+    if is_merchant:
+        where = [f"merchant {d.get('merchant_id') or alert['entity_id']}", ts(d.get("event_time") or alert["event_time"])]
+    else:
+        where = [money(d.get("amount")) if d.get("amount") is not None else None,
+                 MCC_NAMES.get(str(d.get("mcc"))), (d.get("channel") or "").replace("_", "-") or None,
+                 f"at {d['merchant_id']}" if d.get("merchant_id") else None,
+                 f"card {d['card_id']}" if d.get("card_id") else None, ts(d.get("event_time") or alert["event_time"])]
     st.caption(" · ".join(w for w in where if w) + f"  \nAlert `{alert['alert_id']}`")
 
     st.markdown("**Why it fired**")
     for name, line in evidence(d or {"reasons": alert["reasons"]}):
         st.markdown(f"<div class='why'><b>{name}</b>{line}</div>", unsafe_allow_html=True)
 
-    m1, m2, m3, m4 = st.columns(4)
-    amt = d.get("amount")
-    m1.metric("Amount", "—" if amt is None else (f"${amt:,.0f}" if amt >= 1000 else f"${amt:,.2f}"))
-    m2.metric("vs usual spend", f"{d['amount_ratio']:.1f}×" if d.get("amount_ratio") is not None else "—")
-    m3.metric("Card txns, 10 min", d.get("card_txns_10m") if d.get("card_txns_10m") is not None else "—")
-    m4.metric("Model risk (shadow)", f"{d['model_score']:.0%}" if d.get("model_score") is not None else "—",
-              help="XGBoost score logged in shadow mode: it does not change the decision.")
-
-    if d.get("card_id"):
-        with st.expander("Card's last 10 transactions", expanded=False):
-            recent = run("card_recent_txns", {"card_id": d["card_id"], "until": str(d["event_time"])[:19]})
-            if recent:
-                r = pd.DataFrame(recent)
-                r["action"] = r["action"].map(ACTION_LABEL).fillna(r["action"])
-                r["mcc"] = r["mcc"].map(lambda m: MCC_NAMES.get(str(m), m))
-                st.dataframe(r, hide_index=True, use_container_width=True)
+    if is_merchant:          # merchant figures only: no single card (bug 3)
+        m1, m2 = st.columns(2)
+        m1.metric("Distinct cards probed", d.get("distinct_cards", "—"))
+        m2.metric("Declined", f"{d['decline_share']:.0%}" if d.get("decline_share") is not None else "—")
+    else:                    # 2 x 2 so values never get cut off (bug 7)
+        m1, m2 = st.columns(2)
+        m1.metric("Amount", money(d.get("amount")))
+        m2.metric("vs usual spend", f"{d['amount_ratio']:.1f}×" if d.get("amount_ratio") is not None else "—")
+        m3, m4 = st.columns(2)
+        m3.metric("Card txns in 10 min", d.get("card_txns_10m") if d.get("card_txns_10m") is not None else "—")
+        m4.metric("Model risk (shadow)", f"{d['model_score']:.0%}" if d.get("model_score") is not None else "not scored",
+                  help="XGBoost score logged in shadow mode: it never changes the decision. 'not scored' = the stream "
+                       "ran without a trained model (see the Performance tab).")
+        if d.get("card_id"):
+            with st.expander("Card's last 10 transactions"):
+                recent = run("card_recent_txns", {"card_id": d["card_id"], "until": ts(d["event_time"])})
+                if recent:
+                    r = pd.DataFrame(recent)
+                    r["event_time"] = r["event_time"].map(ts)
+                    r["action"] = r["action"].map(ACTION_LABEL).fillna(r["action"])
+                    r["mcc"] = r["mcc"].map(lambda m: MCC_NAMES.get(str(m), m))
+                    st.dataframe(r, hide_index=True, use_container_width=True)
 
     st.divider()
-    if st.button("✨ Explain with AI", type="primary", use_container_width=True):
+    if st.button("✨ Explain with AI", type="primary", use_container_width=True, key=f"explain:{alert['alert_id']}"):
         if DEMO:
             st.info("Demo mode: the AI explanation needs Snowflake + OPENAI_API_KEY (run `make app`).")
         elif not os.environ.get("OPENAI_API_KEY"):
@@ -162,11 +207,85 @@ with right:
                 out = explain(alert["alert_id"], run, OpenAI(), os.environ.get("OPENAI_MODEL", DEFAULT_MODEL))
             st.markdown(out["answer"])
             if out["ungrounded"]:
-                st.warning(f"Not found in any query result: {', '.join(out['ungrounded'])}. Treat with care.")
+                st.warning("Couldn't verify: " + "; ".join(out["ungrounded"]) + ". Treat those parts with care.")
             else:
                 st.markdown("<span class='verified'>✅ Every number was checked against the query results.</span>",
                             unsafe_allow_html=True)
             st.caption("Queries the AI ran: " + ", ".join(q["query"] for q in out["queries"]))
 
     with st.expander("Raw alert data"):
-        st.json({k: v for k, v in d.items() if v is not None})
+        clean = {k: (reasons_of(v) if k == "reasons" else ts(v) if k == "event_time" else v)
+                 for k, v in d.items() if v is not None}
+        st.json(clean)
+
+
+# ---- performance ---------------------------------------------------------------------------------------------
+
+def performance_tab() -> None:
+    p = performance()
+    t = p["totals"].iloc[0] if not p["totals"].empty else None
+    if t is None or not t["txns"]:
+        st.info("No evaluation data yet: run dbt (make dbt-build).")
+        return
+    recall = t["fraud_caught"] / t["fraud_txns"] if t["fraud_txns"] else 0
+    usd_recall = t["fraud_caught_usd"] / t["fraud_usd"] if t["fraud_usd"] else 0
+    precision = (t["flagged"] - t["good_customers_flagged"]) / t["flagged"] if t["flagged"] else 0
+    st.markdown(f"#### Catches **{usd_recall:.0%}** of fraud dollars at **{precision:.0%}** precision, "
+                f"deciding within seconds ({PACED_LATENCY})")
+    st.caption(f"Synthetic data with known fraud labels (EVAL schema, evaluation only: the scoring stream and the AI "
+               f"never see labels). Days {ts(t['first_day'])[:10]} to {ts(t['last_day'])[:10]}, rules v1. "
+               "Per-transaction view: card-testing caught by merchant alerts isn't counted here.")
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Fraud $ caught", f"{usd_recall:.0%}")
+    c1.caption(f"{money(t['fraud_caught_usd'])} of {money(t['fraud_usd'])}")
+    c2.metric("Fraud txns caught (recall)", f"{recall:.0%}")
+    c2.caption(f"{int(t['fraud_caught']):,} of {int(t['fraud_txns']):,} · {int(t['fraud_txns'] - t['fraud_caught']):,} missed")
+    c3.metric("Precision of flags", f"{precision:.0%}")
+    c3.caption(f"{int(t['flagged'] - t['good_customers_flagged']):,} of {int(t['flagged']):,} flagged txns were fraud")
+    c4.metric("Good customers flagged", f"{int(t['good_customers_flagged']):,}")
+    c4.caption(f"{t['good_customers_flagged'] / t['txns']:.2%} of all {int(t['txns']):,} txns")
+
+    a, b = st.columns(2)
+    with a:
+        st.markdown("**Precision per rule** (share of its hits that were fraud)")
+        r = p["rules"].copy()
+        r["reason"] = r["reason"].map(lambda x: REASON_NAMES.get(x, x))
+        r["precision"] = r["precision"].map(lambda x: f"{x:.0%}")
+        st.dataframe(r.rename(columns={"reason": "Rule", "hits": "Hits", "fraud_hits": "Fraud", "precision": "Precision"}),
+                     hide_index=True, use_container_width=True)
+    with b:
+        st.markdown("**Recall per fraud pattern**")
+        pt = p["patterns"].copy()
+        pt["txn recall"] = (pt["caught"] / pt["fraud_txns"]).map(lambda x: f"{x:.0%}")
+        pt["$ recall"] = (pt["caught_usd"] / pt["fraud_usd"]).map(lambda x: f"{x:.0%}")
+        st.dataframe(pt[["fraud_pattern", "fraud_txns", "caught", "txn recall", "$ recall"]]
+                     .rename(columns={"fraud_pattern": "Pattern", "fraud_txns": "Fraud txns", "caught": "Caught"}),
+                     hide_index=True, use_container_width=True)
+
+    if not p["daily"].empty:
+        daily = p["daily"].set_index("event_date").astype(float)
+        d1, d2 = st.columns(2)
+        d1.markdown("**Daily share of fraud $ caught**")
+        d1.line_chart(daily["dollar_recall"].rename("fraud $ caught"), height=220)
+        d2.markdown("**Daily share of txns flagged** (budget: 3%, #62)")
+        d2.line_chart(daily["intervention_rate"].rename("txns flagged"), height=220)
+
+    scored = int(p["model"].iloc[0]["scored_by_model"]) if not p["model"].empty else 0
+    if scored:
+        st.caption(f"XGBoost shadow score present on {scored:,} transactions.")
+    else:
+        st.warning("No XGBoost shadow scores in Snowflake yet: the stream ran without a trained model. "
+                   "Offline comparison: reports/rules_vs_model.md (model 89% of fraud $ vs rules 64%).")
+
+
+# ---- page ----------------------------------------------------------------------------------------------------
+
+st.title("🛡️ Fraud alert desk")
+st.caption(("SAMPLE DATA (demo mode). " if DEMO else "")
+           + "Synthetic transactions scored by the streaming rules.")
+desk, perf = st.tabs(["Alerts", "Performance"])
+with desk:
+    alert_desk()
+with perf:
+    performance_tab()

@@ -137,6 +137,7 @@ make app                          # fraud alert desk: http://localhost:8501
 make app-demo                     # the same page on built-in sample alerts (no Snowflake/OpenAI)
 ```
 ![Fraud alert desk](docs/alert_desk.png)
+![Performance tab](docs/performance_tab.png)
 The model never writes SQL and never sees a transaction's fraud label. Needs `OPENAI_API_KEY` (and optionally `OPENAI_MODEL`) in `.env`.
 
 ## Synthetic data

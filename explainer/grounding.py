@@ -80,3 +80,19 @@ def ungrounded(answer: str, results: list, question: str = "") -> list[str]:
 
 def as_text(results: list) -> str:
     return json.dumps(results, default=str)
+
+
+RELIABILITY = re.compile(r"\b(reliab\w*|accura\w*|precis\w*|trustworth\w*|dependab\w*|usually (right|correct)|"
+                         r"often (right|correct)|rarely wrong)\b", re.I)
+SENTENCE = re.compile(r"[^.!?]+[.!?]?")
+
+
+def unbacked_claims(answer: str) -> list[str]:
+    """Sentences that judge how reliable a rule is without quoting a number (e.g. "This rule is reliable.").
+    The number check can't see these: a claim with no number has nothing to check. Allowed: a % or a ratio in the
+    same sentence, or saying the figure is not available."""
+    out = []
+    for s in SENTENCE.findall(answer):
+        if RELIABILITY.search(s) and not re.search(r"\d", s) and "not available" not in s.lower():
+            out.append(s.strip())
+    return out

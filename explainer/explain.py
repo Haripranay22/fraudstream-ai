@@ -11,7 +11,7 @@ import json
 import os
 import sys
 
-from explainer.grounding import ungrounded
+from explainer.grounding import unbacked_claims, ungrounded
 from explainer.queries import tool_schemas, validate
 
 DEFAULT_MODEL = "gpt-4.1-mini"     # override with OPENAI_MODEL in .env
@@ -24,7 +24,11 @@ Rules (strict):
 - Start with the decision and its reason code(s). For EACH reason, quote the actual value from alert_detail that
   triggered it next to the rule's threshold (e.g. card_txns_10m vs "5 or more", travel_kmh vs 900 km/h,
   amount_ratio vs 5x). For velocity or card testing, also look at card_recent_txns.
-- End with one line on how reliable that rule usually is (rule_track_record).
+- For CARD_TEST_FOLLOWUP, use card_recent_txns to say when and where the earlier small probe charges happened.
+- End with one line on how reliable that rule usually is: quote the precision from rule_track_record as a %
+  (e.g. "right 65% of the time"). If you don't have the number, say it's not available. Never call a rule
+  reliable/accurate without the number.
+- For merchant alerts, talk about the merchant (distinct cards, decline share); there is no single card.
 - You do NOT know whether the alert is really fraud. Never claim it is or isn't; say what the evidence shows.
 - Call alert_detail first. Use rule_definitions to say what each reason code means."""
 
@@ -33,7 +37,7 @@ def explain(alert_id: str, run_query, client, model: str = DEFAULT_MODEL) -> dic
     """-> {answer, ungrounded, queries}. `run_query(name, params)` runs a whitelisted query; `client` is an OpenAI client."""
     question = f"Explain alert {alert_id}."
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": question}]
-    results, used = [], []
+    results, used, cache = [], [], {}
     for _ in range(MAX_TOOL_ROUNDS):
         resp = client.chat.completions.create(model=model, messages=messages, tools=tool_schemas(), temperature=0)
         msg = resp.choices[0].message
@@ -46,23 +50,28 @@ def explain(alert_id: str, run_query, client, model: str = DEFAULT_MODEL) -> dic
         for t in msg.tool_calls:
             try:
                 params = validate(t.function.name, json.loads(t.function.arguments or "{}"))
-                rows = run_query(t.function.name, params)
-                used.append({"query": t.function.name, "params": params, "rows": len(rows)})
-                results.append(rows)
-                content = json.dumps(rows, default=str)
+                key = (t.function.name, json.dumps(params, sort_keys=True))
+                if key not in cache:              # same query twice in one explanation: run it once
+                    cache[key] = run_query(t.function.name, params)
+                    used.append({"query": t.function.name, "params": params, "rows": len(cache[key])})
+                    results.append(cache[key])
+                content = json.dumps(cache[key], default=str)
             except (ValueError, json.JSONDecodeError) as e:      # rejected by the whitelist: tell the model why
                 content = json.dumps({"error": str(e)})
             messages.append({"role": "tool", "tool_call_id": t.id, "content": content})
     answer = (msg.content or "").strip()
 
-    bad = ungrounded(answer, results, question)
+    def problems(text: str) -> list[str]:
+        return ungrounded(text, results, question) + [f'claim without a number: "{c}"' for c in unbacked_claims(text)]
+
+    bad = problems(answer)
     if bad:      # one retry: ask the model to remove what it can't support
         messages += [{"role": "assistant", "content": answer},
-                     {"role": "user", "content": f"These numbers are not in any tool result: {', '.join(bad)}. "
-                                                 "Rewrite the explanation without them."}]
+                     {"role": "user", "content": "Fix these and rewrite: " + "; ".join(bad) + ". Use only numbers "
+                                                 "from tool results; back any reliability claim with the precision %."}]
         answer = (client.chat.completions.create(model=model, messages=messages, temperature=0)
                   .choices[0].message.content or "").strip()
-        bad = ungrounded(answer, results, question)
+        bad = problems(answer)
     return {"answer": answer, "ungrounded": bad, "queries": used}
 
 

@@ -36,7 +36,8 @@ QUERIES = {q.name: q for q in [
                      f.mcc, f.channel, f.status, f.lat, f.lon, f.baseline_source, f.baseline_mean, f.amount_ratio,
                      f.card_txns_10m, f.card_probes_10m, f.card_probe_declines_10m,
                      f.travel_km, f.travel_gap_s, f.travel_kmh, f.model_score
-              FROM {DB}.MARTS.FCT_ALERTS a LEFT JOIN {DB}.MARTS.FCT_TRANSACTIONS f ON a.txn_id = f.txn_id
+              FROM {DB}.MARTS.FCT_ALERTS a
+              LEFT JOIN {DB}.MARTS.FCT_TRANSACTIONS f ON a.txn_id = f.txn_id AND a.alert_type = 'txn'
               WHERE a.alert_id = %(alert_id)s LIMIT 1"""),
     Query("card_recent_txns",
           "The card's last 10 transactions up to and including the given time (event time order): time, amount, "
@@ -72,6 +73,26 @@ QUERIES = {q.name: q for q in [
 
 APP_LATEST_ALERTS = f"""SELECT alert_id, alert_type, action, reasons, event_time, amount, entity_id
                         FROM {DB}.MARTS.FCT_ALERTS ORDER BY event_time DESC LIMIT 50"""   # the app's list, not a tool
+
+# Performance tab (app only, never given to the model): measured against the synthetic ground truth in EVAL.
+APP_PERF_TOTALS = f"""SELECT COUNT(*) AS txns,
+       SUM(IFF(is_fraud, 1, 0)) AS fraud_txns,
+       SUM(IFF(is_fraud AND intervened, 1, 0)) AS fraud_caught,
+       SUM(IFF(is_fraud, amount, 0)) AS fraud_usd,
+       SUM(IFF(is_fraud AND intervened, amount, 0)) AS fraud_caught_usd,
+       SUM(IFF(intervened, 1, 0)) AS flagged,
+       SUM(IFF(intervened AND NOT is_fraud, 1, 0)) AS good_customers_flagged,
+       MIN(event_date) AS first_day, MAX(event_date) AS last_day
+FROM {DB}.EVAL.EVAL_TRANSACTIONS"""
+APP_PERF_RULES = f"""SELECT reason, SUM(hits) AS hits, SUM(fraud_hits) AS fraud_hits,
+       SUM(fraud_hits) / NULLIF(SUM(hits), 0) AS precision
+FROM {DB}.EVAL.EVAL_RULE_PERFORMANCE GROUP BY reason ORDER BY hits DESC"""
+APP_PERF_PATTERNS = f"""SELECT fraud_pattern, COUNT(*) AS fraud_txns, SUM(IFF(intervened, 1, 0)) AS caught,
+       SUM(amount) AS fraud_usd, SUM(IFF(intervened, amount, 0)) AS caught_usd
+FROM {DB}.EVAL.EVAL_TRANSACTIONS WHERE is_fraud GROUP BY fraud_pattern ORDER BY fraud_pattern"""
+APP_PERF_DAILY = f"""SELECT event_date, dollar_recall, intervention_rate, total_cost
+FROM {DB}.EVAL.EVAL_DAILY_KPIS WHERE fraud_txns > 0 ORDER BY event_date"""
+APP_PERF_MODEL = f"""SELECT COUNT(model_score) AS scored_by_model FROM {DB}.MARTS.FCT_TRANSACTIONS"""
 
 
 def rule_definitions() -> list[dict]:
