@@ -44,7 +44,8 @@ class Event:
     """One transaction plus generator-only bookkeeping."""
     txn: dict                        # the raw record: exactly streaming.schemas.RAW_FIELDS
     event_time: datetime             # same moment as txn["event_time"]
-    kind: str                        # normal | splurge | spree | travel | travel_booking | travel_anchor | fraud
+    kind: str                        # normal | splurge | spree | travel | travel_booking | travel_anchor
+                                     # | shared_card | subscription | big_buy | fraud
     send_time: datetime | None = None    # scheduled_send_time (#36)
     attack_id: str | None = None
     attack_seq: int | None = None
@@ -221,10 +222,12 @@ class Traffic:
         offset = self.cities[city]["utc_offset"]
         return (local_midnight + timedelta(seconds=seconds, hours=-offset)).replace(tzinfo=timezone.utc)
 
-    def generate(self) -> list[Event]:
+    def generate(self, extras_rng: random.Random | None = None) -> list[Event]:
         events: list[Event] = []
         for cust in self.world.customers:
             events += self._customer_events(cust)
+        if extras_rng is not None:
+            events += Lookalikes(self, extras_rng).generate()
         return [e for e in events if self.clock.start <= e.event_time < self.clock.end]
 
     def _customer_events(self, cust: Customer) -> list[Event]:
@@ -312,6 +315,95 @@ class Traffic:
         ts = trip.depart - timedelta(hours=self.rng.uniform(2, 72))
         amount = self.normal_amount(cust.customer_id, "4511")
         return self.make_event(self.pick_card(cust.customer_id), merchant, amount, ts, "travel_booking")
+
+
+class Lookalikes:
+    """Harder legit behavior that trips the rules (#116). Uses its own RNG, so the base traffic is unchanged.
+
+    Who has which habit lives only here (generator-only), like spend profiles.
+    """
+
+    def __init__(self, tr: Traffic, rng: random.Random):
+        self.tr, self.rng = tr, rng
+        self.shared_city: dict[str, str] = {}        # card_id -> the second holder's city
+        self.billing_day: dict[str, int] = {}        # customer_id -> day of month
+        self.big_buyers: list[str] = []
+
+    def _some(self, share: float) -> list[Customer]:
+        return [c for c in self.tr.world.customers if self.rng.random() < share]
+
+    def _local_midnights(self):
+        day0 = datetime.combine(self.tr.clock.start.date(), time())
+        return [day0 + timedelta(days=d) for d in range(self.tr.clock.days)]
+
+    def generate(self) -> list[Event]:
+        return self._shared_cards() + self._subscriptions() + self._big_buys()
+
+    def _shared_cards(self) -> list[Event]:
+        """A second holder in a far city uses the customer's primary card: real legit 'impossible travel'."""
+        tr, rng, c = self.tr, self.rng, self.tr.t["shared_cards"]
+        out = []
+        for cust in self._some(c["customer_share"]):
+            far = [city for city in tr.in_store_cities
+                   if haversine_km(cust.home_lat, cust.home_lon, tr.cities[city]["lat"],
+                                   tr.cities[city]["lon"]) >= c["min_distance_km"]]
+            if not far:
+                continue
+            card, city = tr.cards_of[cust.customer_id][0], rng.choice(far)
+            self.shared_city[card.card_id] = city
+            rate = uniform(rng, c["txns_per_day"])
+            for midnight in self._local_midnights():
+                for _ in range(poisson(rng, rate)):
+                    hour = rng.choices(range(24), weights=tr.t["hourly_weights"])[0]
+                    ts = tr.local_to_utc(city, midnight, hour * 3600 + rng.uniform(0, 3600))
+                    mcc = tr.pick_category(cust.customer_id)
+                    m = tr.pick_merchant(cust, mcc, city=city, use_prefs=False)
+                    if m:
+                        out.append(tr.make_event(card, m, tr.normal_amount(cust.customer_id, mcc), ts, "shared_card"))
+        return out
+
+    def _subscriptions(self) -> list[Event]:
+        """Same renewals, same prices, every month on one billing day, seconds apart at night."""
+        tr, rng, c = self.tr, self.rng, self.tr.t["subscriptions"]
+        pool = tr.online[c["mcc"]]
+        out = []
+        for cust in self._some(c["customer_share"]):
+            n = min(randint(rng, c["renewals"]), len(pool))
+            subs: list[tuple[Merchant, float]] = []
+            while len(subs) < n:
+                m = tr.popular(pool)
+                if m not in [s[0] for s in subs]:
+                    subs.append((m, round(uniform(rng, c["price"]), 2)))
+            card = tr.pick_card(cust.customer_id)
+            day = rng.randint(1, 28)
+            self.billing_day[cust.customer_id] = day
+            for midnight in self._local_midnights():
+                if midnight.day != day:
+                    continue
+                ts = tr.local_to_utc(cust.home_city, midnight, uniform(rng, c["local_hour"]) * 3600)
+                for m, price in subs:
+                    status = "declined" if rng.random() < c["decline_rate"] else "approved"
+                    out.append(tr.make_event(card, m, price, ts, "subscription", status))
+                    ts += timedelta(seconds=uniform(rng, c["gap_s"]))
+        return out
+
+    def _big_buys(self) -> list[Event]:
+        """One planned purchase at 8-20x the usual, at home, in the same categories amount spikes target."""
+        tr, rng, c = self.tr, self.rng, self.tr.t["big_buy"]
+        out = []
+        for cust in self._some(c["customer_share"]):
+            for _ in range(20):
+                midnight = rng.choice(self._local_midnights())
+                hour = rng.choices(range(24), weights=tr.t["hourly_weights"])[0]
+                ts = tr.local_to_utc(cust.home_city, midnight, hour * 3600 + rng.uniform(0, 3600))
+                mcc = rng.choices(list(c["categories"]), weights=list(c["categories"].values()))[0]
+                m = tr.pick_merchant(cust, mcc)
+                if m and tr.where(cust, ts) == cust.home_city:
+                    amount = tr.category_mean(cust.customer_id, mcc) * uniform(rng, c["mult"])
+                    out.append(tr.make_event(tr.pick_card(cust.customer_id), m, amount, ts, "big_buy", "approved"))
+                    self.big_buyers.append(cust.customer_id)
+                    break
+        return out
 
 
 def schedule_sends(events: list[Event], cfg: dict, rng: random.Random) -> None:

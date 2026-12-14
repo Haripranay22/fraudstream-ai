@@ -27,23 +27,32 @@ class Attack:
 
 
 @dataclass
+class LabelNoise:
+    """Generator-only truth about the labels (#116). Never published."""
+    unreported_attacks: set[str]   # attack_ids with no label at all
+    false_label_txns: set[str]     # legit txn_ids labeled as fraud
+
+
+@dataclass
 class Dataset:
     events: list[Event]    # sorted by send_time: the order the producer (1.11) will send them
-    labels: list[dict]     # fraud.labels records
+    labels: list[dict]     # fraud.labels records (noisy, like real chargebacks)
     attacks: list[Attack]
     traffic: Traffic       # generator-only internals (profiles, trips) for tests and debugging
+    noise: LabelNoise
 
 
 def generate(cfg: dict, world: World | None = None) -> Dataset:
     world = world or build_world(cfg)
     rng = random.Random(f"{cfg['seed']}-1.09")
     traffic = Traffic(world, cfg, rng)
-    events = traffic.generate()
+    events = traffic.generate(random.Random(f"{cfg['seed']}-lookalikes"))
     attacks = Injector(traffic, cfg, rng).run(events)
     schedule_sends(events, cfg, rng)
     events.sort(key=lambda e: (e.send_time, e.event_time, e.txn["txn_id"]))
     labels = make_labels(events, attacks, cfg, rng)
-    return Dataset(events, labels, attacks, traffic)
+    noise = add_label_noise(labels, events, attacks, cfg, random.Random(f"{cfg['seed']}-label-noise"))
+    return Dataset(events, labels, attacks, traffic, noise)
 
 
 class Injector:
@@ -61,6 +70,7 @@ class Injector:
             "impossible_travel": self.impossible_travel,
             "amount_spike": self.amount_spike,
             "card_testing": self.card_testing,
+            "account_takeover": self.account_takeover,
         }
         split = self.f["split"]
         legit, fraud, attacks, failures = len(events), 0, [], 0
@@ -186,6 +196,23 @@ class Injector:
         amount = self.tr.category_mean(cust.customer_id, m.mcc) * uniform(self.rng, c["mult"])
         return [self._fraud(self.tr.make_event(card, m, amount, t, "fraud"), attack_id, 1)], None
 
+    def account_takeover(self, attack_id: str) -> tuple[list[Event], None]:
+        """Stolen login (#116): 3-6 normal-sized buys in the victim's own categories, hours apart. No rule fits."""
+        c = self.f["account_takeover"]
+        card, cust, t = self._victim()
+        out = []
+        for seq in range(1, randint(self.rng, c["txns"]) + 1):
+            mcc = self.tr.pick_category(cust.customer_id)
+            online = self.rng.random() < c["online_share"] or self.tr.where(cust, t) != cust.home_city
+            m = (self.tr.pick_merchant(cust, mcc, channel="online" if online else "in_store", use_prefs=False)
+                 or self.tr.pick_merchant(cust, mcc, channel="online", use_prefs=False))
+            if m is None:
+                continue
+            amount = self.tr.category_mean(cust.customer_id, mcc) * uniform(self.rng, c["amount_mult"])
+            out.append(self._fraud(self.tr.make_event(card, m, amount, t, "fraud"), attack_id, len(out) + 1))
+            t += timedelta(minutes=uniform(self.rng, c["gap_min"]))
+        return out, None
+
     def card_testing(self, attack_id: str) -> tuple[list[Event], str]:
         """Tiny probes with heavy declines; per card or per merchant (#26, #35)."""
         shapes = self.f["card_testing"]["shape_split"]
@@ -265,13 +292,42 @@ def make_labels(events: list[Event], attacks: list[Attack], cfg: dict, rng: rand
     return labels
 
 
+def add_label_noise(labels: list[dict], events: list[Event], attacks: list[Attack], cfg: dict,
+                    rng: random.Random) -> LabelNoise:
+    """Make the labels look like real chargebacks (#116): some attacks never reported, some legit txns disputed.
+
+    A false label looks like any other: a pattern drawn from the attack split, its own attack_id, seq 1.
+    Only approved txns can be charged back.
+    """
+    lc, split = cfg["labels"], cfg["fraud"]["split"]
+    unreported = {a.attack_id for a in attacks if rng.random() < lc["unreported_attack_share"]}
+    labels[:] = [label for label in labels if label["attack_id"] not in unreported]
+    legit = [e for e in events if not e.attack_id and e.txn["status"] == "approved"]
+    false_ids = set()
+    for e in legit:
+        if rng.random() < lc["false_label_share"]:
+            days = rng.uniform(lc["delay_days_min"], lc["delay_days_max"]) if lc["delay_enabled"] else 0
+            labels.append({
+                "txn_id": e.txn["txn_id"],
+                "fraud_pattern": rng.choices(list(split), weights=list(split.values()))[0],
+                "attack_id": new_id(rng),
+                "attack_seq": 1,
+                "label_time": to_iso(e.event_time + timedelta(days=days)),
+            })
+            false_ids.add(e.txn["txn_id"])
+    labels.sort(key=lambda label: (label["label_time"], label["txn_id"]))
+    return LabelNoise(unreported, false_ids)
+
+
 def _print_summary(ds: Dataset) -> None:
     events, n = ds.events, len(ds.events)
     fraud = [e for e in events if e.attack_id]
     late = sum(e.send_time > e.event_time for e in events)
     print(f"{n:,} txns | fraud {len(fraud):,} ({len(fraud) / n:.2%}) | late {late:,} ({late / n:.2%})")
     print(f"legit kinds: {dict(Counter(e.kind for e in events if not e.attack_id))}")
-    print(f"legit trips: {sum(len(t) for t in ds.traffic.trips_of.values())}\n")
+    print(f"legit trips: {sum(len(t) for t in ds.traffic.trips_of.values())}")
+    print(f"labels: {len(ds.labels):,} | unreported attacks {len(ds.noise.unreported_attacks)} "
+          f"| false labels {len(ds.noise.false_label_txns)}\n")
 
     pattern_of = {a.attack_id: (a.pattern, a.shape) for a in ds.attacks}
     print("attacks by pattern:", dict(Counter(a.pattern for a in ds.attacks)))

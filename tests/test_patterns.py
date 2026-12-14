@@ -79,11 +79,29 @@ def test_txn_ids_unique(ds):
     assert len(ids) == len(set(ids))
 
 
-def test_every_label_maps_to_exactly_one_fraud_txn(ds):
-    fraud_ids = {e.txn["txn_id"] for e in ds.events if e.attack_id}
+def test_labels_are_reported_fraud_plus_false_labels(ds):
+    """Every fraud txn is labeled unless its attack went unreported; legit txns only via false labels (#116)."""
+    reported = {e.txn["txn_id"] for e in ds.events if e.attack_id and e.attack_id not in ds.noise.unreported_attacks}
     label_ids = [label["txn_id"] for label in ds.labels]
     assert len(label_ids) == len(set(label_ids))
-    assert set(label_ids) == fraud_ids
+    assert set(label_ids) == reported | ds.noise.false_label_txns
+    assert not reported & ds.noise.false_label_txns
+
+
+def test_label_noise_near_config(ds, cfg):
+    lc = cfg["labels"]
+    assert abs(len(ds.noise.unreported_attacks) / len(ds.attacks) - lc["unreported_attack_share"]) < 0.03
+    approved_legit = [e for e in ds.events if not e.attack_id and e.txn["status"] == "approved"]
+    assert abs(len(ds.noise.false_label_txns) / len(approved_legit) - lc["false_label_share"]) < 0.001
+    status = {e.txn["txn_id"]: e.txn["status"] for e in ds.events}
+    assert all(status[t] == "approved" for t in ds.noise.false_label_txns)   # a decline can't be charged back
+
+
+def test_false_labels_look_like_real_ones(ds):
+    """No field gives a false label away: its pattern spreads over the attack patterns like real reports."""
+    false = [label for label in ds.labels if label["txn_id"] in ds.noise.false_label_txns]
+    assert len({label["fraud_pattern"] for label in false}) == len(PATTERNS)
+    assert all(label["attack_seq"] == 1 and set(label) == set(LABEL_FIELDS) for label in false)
 
 
 def test_attack_seq_is_1_to_n(fraud_by_attack):
@@ -241,8 +259,66 @@ def test_card_testing_declines_heavier_than_legit(ds):
 
 def test_legit_lookalikes_exist(ds):
     kinds = Counter(e.kind for e in ds.events if not e.attack_id)
-    for kind in ("splurge", "spree", "travel", "travel_booking"):
+    for kind in ("splurge", "spree", "travel", "travel_booking", "shared_card", "subscription", "big_buy"):
         assert kinds[kind] > 0, kind
+
+
+def _too_fast_pairs(evs):
+    evs = sorted((e for e in evs if e.txn["channel"] == "in_store"), key=lambda e: e.event_time)
+    return sum(1 for a, b in zip(evs, evs[1:])
+               if (km := haversine_km(a.txn["lat"], a.txn["lon"], b.txn["lat"], b.txn["lon"])) >= 500
+               and km / max(gap_s(a, b) / 3600, 1e-9) > 900)
+
+
+def test_shared_cards_make_legit_impossible_travel(ds):
+    """The second holder's city is far away, so the card really does 'travel' faster than a plane (#116)."""
+    by_card = defaultdict(list)
+    for e in ds.events:
+        if not e.attack_id:
+            by_card[e.txn["card_id"]].append(e)
+    shared = {e.txn["card_id"] for e in ds.events if e.kind == "shared_card"}
+    assert sum(_too_fast_pairs(by_card[c]) for c in shared) > 20
+
+
+def test_subscription_bursts_look_like_velocity(ds, cfg):
+    """Billing day: >= 4 renewals, seconds apart, small, at night, the same merchants and prices every month."""
+    c = cfg["traffic"]["subscriptions"]
+    by_card_day = defaultdict(list)
+    for e in ds.events:
+        if e.kind == "subscription":
+            by_card_day[(e.txn["card_id"], e.event_time.date(), e.event_time.month)].append(e)
+    assert by_card_day
+    for evs in by_card_day.values():
+        evs.sort(key=lambda e: e.event_time)
+        assert c["renewals"]["min"] <= len(evs) <= c["renewals"]["max"]
+        assert all(c["gap_s"]["min"] - 0.01 <= gap_s(a, b) <= c["gap_s"]["max"] + 0.01 for a, b in zip(evs, evs[1:]))
+        assert all(c["price"]["min"] <= e.txn["amount"] <= c["price"]["max"] for e in evs)
+    by_card = defaultdict(set)
+    for (card, _, month), evs in by_card_day.items():
+        by_card[card].add(frozenset((e.txn["merchant_id"], e.txn["amount"]) for e in evs))
+    repeats = [v for v in by_card.values() if len(v) == 1]
+    assert repeats, "a billing day that comes twice must repeat the same subscriptions"
+
+
+def test_big_buys_reach_spike_ratios(ds, cfg):
+    tr, c = ds.traffic, cfg["traffic"]["big_buy"]
+    ratios = [e.txn["amount"] / tr.category_mean(e.txn["customer_id"], e.txn["mcc"])
+              for e in ds.events if e.kind == "big_buy"]
+    assert ratios and all(c["mult"]["min"] - 0.01 <= r <= c["mult"]["max"] + 0.01 for r in ratios)
+
+
+def test_account_takeover_matches_no_rule_shape(ds, fraud_by_attack, cfg):
+    """Normal amounts in the victim's categories, hours apart: no velocity, no spike, no probe (#116)."""
+    c, tr = cfg["fraud"]["account_takeover"], ds.traffic
+    for evs in attacks(ds, fraud_by_attack, "account_takeover"):
+        assert 1 <= len(evs) <= c["txns"]["max"]
+        assert len({e.txn["card_id"] for e in evs}) == 1
+        assert all(gap_s(a, b) >= c["gap_min"]["min"] * 60 - 1 for a, b in zip(evs, evs[1:]))
+        cust = evs[0].txn["customer_id"]
+        for e in evs:
+            assert e.txn["mcc"] in tr.profiles[cust].category_weights
+            ratio = e.txn["amount"] / tr.category_mean(cust, e.txn["mcc"])
+            assert c["amount_mult"]["min"] - 0.01 <= ratio <= c["amount_mult"]["max"] + 0.01
 
 
 def test_legit_decline_rate_near_config(ds, cfg):
@@ -252,10 +328,11 @@ def test_legit_decline_rate_near_config(ds, cfg):
 
 
 def test_legit_travel_is_always_plausible(ds):
-    """No legit pair of in-store txns >= 300 km apart may imply flying faster than a plane."""
+    """No legit pair of in-store txns >= 300 km apart may imply flying faster than a plane, except shared cards (#116)."""
     by_customer = defaultdict(list)
+    shared = {e.txn["card_id"] for e in ds.events if e.kind == "shared_card"}
     for e in ds.events:
-        if not e.attack_id and e.txn["channel"] == "in_store":
+        if not e.attack_id and e.txn["channel"] == "in_store" and e.txn["card_id"] not in shared:
             by_customer[e.txn["customer_id"]].append(e)
     checked = 0
     for evs in by_customer.values():

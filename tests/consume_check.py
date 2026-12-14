@@ -126,6 +126,13 @@ def per_pattern(t: Tally) -> dict[str, dict]:
     return out
 
 
+def expected_label_rate(cfg: dict) -> float:
+    """Share of txns with a label once label noise is in (#116): reported fraud + false labels on approved legit."""
+    fraud, lc = cfg["fraud"]["target_share"], cfg["labels"]
+    approved_legit = (1 - fraud) * (1 - cfg["traffic"]["decline_rate"])
+    return fraud * (1 - lc.get("unreported_attack_share", 0)) + approved_legit * lc.get("false_label_share", 0)
+
+
 def checks(t: Tally, cfg: dict) -> list[tuple[str, bool, str]]:
     """(name, passed, detail) for every whole-topic check."""
     fc = cfg["fraud"]
@@ -133,7 +140,7 @@ def checks(t: Tally, cfg: dict) -> list[tuple[str, bool, str]]:
     n_txns, n_fraud = len(t.txns), sum(r["txns"] for r in rows.values())
     orphans = [i for i in t.labels if i not in t.txns]
     rate = n_fraud / n_txns if n_txns else 0.0
-    target = fc["target_share"]
+    target = expected_label_rate(cfg)
     n_attacks = sum(len(r["attacks"]) for r in rows.values())
     split_off = {p: len(rows[p]["attacks"]) / n_attacks - fc["split"][p] for p in PATTERNS} if n_attacks else {}
 
@@ -148,7 +155,7 @@ def checks(t: Tally, cfg: dict) -> list[tuple[str, bool, str]]:
         ("each card on one partition", not t.problems["partitions"], ex("partitions")),
         ("every label has its txn", not orphans, f"{len(orphans)} orphans, e.g. {orphans[:MAX_EXAMPLES]}"
                                                   if orphans else "ok"),
-        (f"fraud rate {target:.2%} +/- {RATE_TOLERANCE:.0%}", abs(rate - target) <= target * RATE_TOLERANCE,
+        (f"labeled rate {target:.2%} +/- {RATE_TOLERANCE:.0%}", abs(rate - target) <= target * RATE_TOLERANCE,
          f"{rate:.3%}"),
         (f"attack split +/- {SPLIT_TOLERANCE:.0%} points",
          bool(split_off) and all(abs(d) <= SPLIT_TOLERANCE for d in split_off.values()),

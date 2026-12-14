@@ -25,7 +25,7 @@ models:
           - relationships: {arguments: {to: ref('stg_transactions'), field: txn_id}}   # every label has its txn
       - name: fraud_pattern
         data_tests:
-          - accepted_values: {arguments: {values: ['velocity_burst', 'impossible_travel', 'amount_spike', 'card_testing']}}
+          - accepted_values: {arguments: {values: ['velocity_burst', 'impossible_travel', 'amount_spike', 'card_testing', 'account_takeover']}}
   - name: stg_scored
     columns:
       - name: txn_id

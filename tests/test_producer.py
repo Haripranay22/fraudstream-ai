@@ -8,7 +8,7 @@ import pytest
 
 from generator.clock import SimClock, parse_utc, to_iso
 from generator.entities import load_config
-from generator.patterns import Dataset, generate
+from generator.patterns import Dataset, LabelNoise, generate
 from generator.producer import Stats, build_schedule, encode, exit_code, parse_speed, replay
 from generator.traffic import Event
 from streaming.schemas import LABEL_FIELDS, RAW_FIELDS, TOPIC_LABELS, TOPIC_RAW
@@ -114,7 +114,7 @@ def _tiny_dataset(send_delay_s, label_delay_days):
     event = Event(txn, t, "fraud", send_time=t + timedelta(seconds=send_delay_s), attack_id="a1", attack_seq=1)
     label = {"txn_id": "t1", "fraud_pattern": "amount_spike", "attack_id": "a1", "attack_seq": 1,
              "label_time": to_iso(t + timedelta(days=label_delay_days))}
-    return Dataset([event], [label], [], None)
+    return Dataset([event], [label], [], None, LabelNoise(set(), set()))
 
 
 def test_late_txn_label_waits_for_the_txn():

@@ -16,7 +16,7 @@ RAW_FIELDS = ("txn_id", "card_id", "customer_id", "merchant_id", "mcc", "amount"
 
 # fraud.labels, key = txn_id. One record per fraud txn (#27).
 LABEL_FIELDS = ("txn_id", "fraud_pattern", "attack_id", "attack_seq", "label_time")
-PATTERNS = ("velocity_burst", "impossible_travel", "amount_spike", "card_testing")
+PATTERNS = ("velocity_burst", "impossible_travel", "amount_spike", "card_testing", "account_takeover")
 
 # transactions.scored, key = card_id (2.06, #83). Every clean txn, allow included: the decision record.
 # Features are the numbers the explainer may quote (Stage 5). kafka_ts = when the raw message reached Kafka,

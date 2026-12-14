@@ -97,7 +97,7 @@ def test_losing_half_the_labels_fails_the_rate_check(msgs, cfg):
     label_idx = [i for i, m in enumerate(msgs) if m[0] == TOPIC_LABELS]
     drop = set(label_idx[::2])
     t = tally_of([m for i, m in enumerate(msgs) if i not in drop])
-    assert any(name.startswith("fraud rate") for name in failed(t, cfg))
+    assert any(name.startswith("labeled rate") for name in failed(t, cfg))
 
 
 def test_per_pattern_counts_match_the_labels(msgs):
@@ -271,7 +271,7 @@ def test_too_much_fraud_fails_the_rate_check(msgs, cfg):
     for txn_id in list(t.txns)[: len(legit) // 2]:   # drop half the txns, keep every fraud one
         if txn_id not in t.labels:
             del t.txns[txn_id]
-    assert any(name.startswith("fraud rate") for name in failed(t, cfg))
+    assert any(name.startswith("labeled rate") for name in failed(t, cfg))
 
 
 def test_rebalance_mid_run_fails_instead_of_rewinding(msgs):
