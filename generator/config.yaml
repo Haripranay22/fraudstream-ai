@@ -99,7 +99,7 @@ traffic:
     decline_rate: 0.08               # expired card / no funds: renewals fail more often than shoppers
     mcc: "5815"
   big_buy:                           # once a year: TV, furniture, flights at 8-20x the usual: legit "amount spike"
-    customer_share: 0.03
+    customer_share: 0.12             # #117: 3% gave only ~27 big buys, too few to dilute the spike signal
     mult: { min: 8, max: 20 }
     categories: { "5732": 0.5, "5311": 0.3, "4511": 0.2 }
 
@@ -174,4 +174,7 @@ labels:
   delay_days_max: 30
   # Label noise (#116): what a fraud team really gets from chargebacks and customer reports
   unreported_attack_share: 0.05   # victim never notices: the whole attack stays unlabeled
-  false_label_share: 0.005        # of approved legit txns: friendly fraud / mistaken disputes, labeled as fraud
+  false_label_share: 0.001        # of approved legit txns: friendly fraud / mistaken disputes (#117: ~6% of labels)
+  # A dispute is one txn, so it is filed under the patterns whose real attacks can be one txn (#117): a lone
+  # "velocity_burst" label would give it away. Weights = their attack split.
+  false_label_patterns: { amount_spike: 0.255, impossible_travel: 0.17 }

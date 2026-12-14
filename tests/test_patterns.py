@@ -92,16 +92,19 @@ def test_label_noise_near_config(ds, cfg):
     lc = cfg["labels"]
     assert abs(len(ds.noise.unreported_attacks) / len(ds.attacks) - lc["unreported_attack_share"]) < 0.03
     approved_legit = [e for e in ds.events if not e.attack_id and e.txn["status"] == "approved"]
-    assert abs(len(ds.noise.false_label_txns) / len(approved_legit) - lc["false_label_share"]) < 0.001
+    assert abs(len(ds.noise.false_label_txns) / len(approved_legit) - lc["false_label_share"]) < 0.0003
     status = {e.txn["txn_id"]: e.txn["status"] for e in ds.events}
     assert all(status[t] == "approved" for t in ds.noise.false_label_txns)   # a decline can't be charged back
 
 
 def test_false_labels_look_like_real_ones(ds):
-    """No field gives a false label away: its pattern spreads over the attack patterns like real reports."""
+    """A false label is a one-txn report, filed only under patterns whose real attacks also come as one txn (#117)."""
     false = [label for label in ds.labels if label["txn_id"] in ds.noise.false_label_txns]
-    assert len({label["fraud_pattern"] for label in false}) == len(PATTERNS)
-    assert all(label["attack_seq"] == 1 and set(label) == set(LABEL_FIELDS) for label in false)
+    assert false and all(label["attack_seq"] == 1 and set(label) == set(LABEL_FIELDS) for label in false)
+    size = Counter(label["attack_id"] for label in ds.labels)
+    real_single = {label["fraud_pattern"] for label in ds.labels
+                   if label["txn_id"] not in ds.noise.false_label_txns and size[label["attack_id"]] == 1}
+    assert {label["fraud_pattern"] for label in false} <= real_single
 
 
 def test_attack_seq_is_1_to_n(fraud_by_attack):

@@ -9,7 +9,7 @@ from generator.entities import load_config
 from generator.patterns import generate
 from generator.producer import build_schedule, encode
 from streaming.schemas import TOPIC_LABELS, TOPIC_RAW
-from tests.consume_check import Tally, checks, consume, expected_label_rate, per_pattern
+from tests.consume_check import Tally, checks, consume, expected_label_rate, expected_split, per_pattern
 
 
 @pytest.fixture(scope="module")
@@ -345,3 +345,10 @@ def test_expected_label_rate_adds_false_labels_and_drops_unreported():
     c = {"fraud": {"target_share": 0.02}, "traffic": {"decline_rate": 0.0},
          "labels": {"unreported_attack_share": 0.5, "false_label_share": 0.01}}
     assert expected_label_rate(c) == pytest.approx(0.02 * 0.5 + 0.98 * 0.01)
+
+
+def test_expected_split_moves_toward_the_false_label_patterns():
+    c = {"fraud": {"target_share": 0.0, "split": {"a": 0.5, "b": 0.5}}, "traffic": {"decline_rate": 0.0},
+         "labels": {"false_label_share": 0.01, "false_label_patterns": {"a": 1.0}}}
+    # 10,000 txns -> 100 false labels (all "a") + 100 real attacks split 50/50
+    assert expected_split(c, 10_000, 200) == pytest.approx({"a": 0.75, "b": 0.25})

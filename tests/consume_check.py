@@ -133,6 +133,19 @@ def expected_label_rate(cfg: dict) -> float:
     return fraud * (1 - lc["unreported_attack_share"]) + approved_legit * lc["false_label_share"]
 
 
+def expected_split(cfg: dict, n_txns: int, n_attacks: int) -> dict[str, float]:
+    """Each pattern's expected share of label attack_ids: real attacks by fraud.split, plus the one-txn
+    false labels (#117), which only use labels.false_label_patterns."""
+    split, lc = cfg["fraud"]["split"], cfg["labels"]
+    fl = lc["false_label_patterns"]
+    n_false = min(n_txns * (1 - cfg["fraud"]["target_share"]) * (1 - cfg["traffic"]["decline_rate"])
+                  * lc["false_label_share"], n_attacks)
+    n_real = n_attacks - n_false
+    total_fl = sum(fl.values())
+    return {p: (split[p] * n_real + n_false * fl.get(p, 0) / total_fl) / n_attacks if n_attacks else split[p]
+            for p in split}
+
+
 def checks(t: Tally, cfg: dict) -> list[tuple[str, bool, str]]:
     """(name, passed, detail) for every whole-topic check."""
     fc = cfg["fraud"]
@@ -142,7 +155,8 @@ def checks(t: Tally, cfg: dict) -> list[tuple[str, bool, str]]:
     rate = n_fraud / n_txns if n_txns else 0.0
     target = expected_label_rate(cfg)
     n_attacks = sum(len(r["attacks"]) for r in rows.values())
-    split_off = {p: len(rows[p]["attacks"]) / n_attacks - fc["split"][p] for p in PATTERNS} if n_attacks else {}
+    want = expected_split(cfg, n_txns, n_attacks)
+    split_off = {p: len(rows[p]["attacks"]) / n_attacks - want[p] for p in PATTERNS} if n_attacks else {}
 
     def ex(name: str) -> str:
         found = t.problems[name]

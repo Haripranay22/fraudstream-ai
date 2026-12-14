@@ -298,10 +298,11 @@ def add_label_noise(labels: list[dict], events: list[Event], attacks: list[Attac
                     rng: random.Random) -> LabelNoise:
     """Make the labels look like real chargebacks (#116): some attacks never reported, some legit txns disputed.
 
-    A false label looks like any other: a pattern drawn from the attack split, its own attack_id, seq 1.
+    A false label looks like a real one-txn report: a one-txn pattern (#117), its own attack_id, seq 1.
     Only approved txns can be charged back.
     """
-    lc, split = cfg["labels"], cfg["fraud"]["split"]
+    lc = cfg["labels"]
+    patterns = lc["false_label_patterns"]
     unreported = {a.attack_id for a in attacks if rng.random() < lc["unreported_attack_share"]}
     labels[:] = [label for label in labels if label["attack_id"] not in unreported]
     legit = [e for e in events if not e.attack_id and e.txn["status"] == "approved"]
@@ -311,7 +312,7 @@ def add_label_noise(labels: list[dict], events: list[Event], attacks: list[Attac
             days = rng.uniform(lc["delay_days_min"], lc["delay_days_max"]) if lc["delay_enabled"] else 0
             labels.append({
                 "txn_id": e.txn["txn_id"],
-                "fraud_pattern": rng.choices(list(split), weights=list(split.values()))[0],
+                "fraud_pattern": rng.choices(list(patterns), weights=list(patterns.values()))[0],
                 "attack_id": new_id(rng),
                 "attack_seq": 1,
                 "label_time": to_iso(e.event_time + timedelta(days=days)),
