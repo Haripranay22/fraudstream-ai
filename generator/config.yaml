@@ -154,11 +154,11 @@ fraud:
       window_min: { min: 5, max: 30 }
       decline_rate: { min: 0.6, max: 0.9 }
 
-  account_takeover:                  # stolen login: normal-sized buys in the victim's own categories, hours apart (#116)
+  account_takeover:                  # stolen login: normal-sized buys in the victim's own categories, 20-120 min apart (#116)
     txns: { min: 3, max: 6 }
     gap_min: { min: 20, max: 120 }
     amount_mult: { min: 0.8, max: 1.5 }   # x customer's category mean: below every spike, like a normal day
-    online_share: 0.7
+    online_share: 1.0                     # a stolen login can't pay in a shop (#120)
 
 # Late sends (#36): same chance for fraud and legit
 late:

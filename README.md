@@ -2,7 +2,7 @@
 
 Real-time card fraud detection: Kafka → Spark Structured Streaming → Snowflake/dbt → Airflow, with an LLM analyst that explains alerts using only SQL-verified numbers.
 
-Status: Stages 1-5 built; Stages 1-4 verified end to end on a real Snowflake account. Stage 6 (AWS) not started. Design decisions: [PROGRESS.md](PROGRESS.md) (#1-#119), plan: [ROADMAP.md](ROADMAP.md).
+Status: Stages 1-5 built; Stages 1-4 verified end to end on a real Snowflake account. Stage 6 (AWS) not started. Design decisions: [PROGRESS.md](PROGRESS.md) (#1-#120), plan: [ROADMAP.md](ROADMAP.md).
 
 > **Numbers below are from the pre-#116 dataset** (before look-alike legit traffic, account takeover and noisy labels were added). They will be refreshed after the next full re-run. An offline replay of the new data gives rules v1 ~59% of fraud $ caught and XGBoost ~73% (held-out days, noisy labels).
 
