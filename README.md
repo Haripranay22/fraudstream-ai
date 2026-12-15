@@ -170,7 +170,7 @@ All data is synthetic, made by `generator/` (run `python -m generator.patterns` 
 | `impossible_travel` | A cloned card is used in a store ≥ 1,000 km from where the real card was just used, 10–120 min later (the slowest are under the 900 km/h rule, so not every one is catchable) |
 | `amount_spike` | One purchase at 4–12× what the customer normally spends in that category |
 | `card_testing` | Tiny probes with heavy declines: several on one card (sometimes followed by a cash-out), or many cards at one merchant |
-| `account_takeover` | A stolen login: 3–6 normal-sized purchases in the victim's usual categories, 20–120 min apart. Matches no rule on purpose (#116) |
+| `account_takeover` | A stolen login: 3–6 normal-sized online purchases in the victim's usual categories, 20–120 min apart. Matches no rule on purpose (#116) |
 
 Legit traffic includes look-alikes for each pattern: rapid purchase sprees, real trips, 2–5× splurges (some up to 12×), 3% declines, and since #116 shared cards used in another city, subscription billing-day bursts and once-a-year 8–20× big buys. Labels are noisy like real chargebacks: 5% of attacks are never reported and some legit txns are disputed as fraud (#116). 2% of all transactions arrive late, fraud and legit alike. No single field identifies fraud on its own; `tests/test_patterns.py` checks this.
 
