@@ -4,7 +4,7 @@ from __future__ import annotations
 
 ALERTS = [
     {"alert_id": "txn:48e430af-d42f-484c-acdf-e7c493b291df", "alert_type": "txn", "action": "decline",
-     "reasons": '["IMPOSSIBLE_TRAVEL"]', "event_time": "2026-10-12 01:09:45", "amount": 3.22, "entity_id": "card_0000017"},
+     "reasons": '["IMPOSSIBLE_TRAVEL"]', "event_time": "2026-10-12 01:09:45", "amount": 64.80, "entity_id": "card_0000017"},
     {"alert_id": "txn:2c15bd03-8074-4e52-be33-c6468f2bf041", "alert_type": "txn", "action": "step_up",
      "reasons": '["VEL_5_IN_10M"]', "event_time": "2026-10-12 00:58:10", "amount": 16.33, "entity_id": "card_0000412"},
     {"alert_id": "txn:943e9bb5-b548-4d5a-acd8-df7e8b3bcda9", "alert_type": "txn", "action": "review",
@@ -16,7 +16,7 @@ ALERTS = [
 ]
 
 DETAIL = {
-    ALERTS[0]["alert_id"]: {"action": "decline", "reasons": '["IMPOSSIBLE_TRAVEL"]', "amount": 3.22, "mcc": "4111",
+    ALERTS[0]["alert_id"]: {"action": "decline", "reasons": '["IMPOSSIBLE_TRAVEL"]', "amount": 64.80, "mcc": "5541",
                             "merchant_id": "merch_00163", "card_id": "card_0000017", "customer_id": "cust_000008",
                             "channel": "in_store", "status": "approved", "event_time": "2026-10-12 01:09:45",
                             "travel_km": 1506.63, "travel_gap_s": 2791.1, "travel_kmh": 1943.27, "card_txns_10m": 1,
@@ -42,7 +42,7 @@ DETAIL = {
 RECENT = [{"event_time": f"2026-10-12 0{h}:{m:02d}:00", "amount": a, "merchant_id": mid, "mcc": mcc,
            "channel": ch, "status": st, "action": act}
           for h, m, a, mid, mcc, ch, st, act in [
-              (1, 9, 3.22, "merch_00163", "4111", "in_store", "approved", "decline"),
+              (1, 9, 64.80, "merch_00163", "5541", "in_store", "approved", "decline"),
               (0, 22, 42.10, "merch_00011", "5411", "in_store", "approved", "allow"),
               (0, 5, 18.75, "merch_00102", "5812", "in_store", "approved", "allow")]]
 
@@ -56,8 +56,8 @@ def runner(name: str, params: dict) -> list[dict]:
     return []
 
 PERF = {
-    "totals": [{"txns": 185571, "fraud_txns": 2787, "fraud_caught": 1540, "fraud_usd": 412350.0,
-                "fraud_caught_usd": 265100.0, "flagged": 1696, "good_customers_flagged": 795,
+    "totals": [{"txns": 185571, "fraud_txns": 3105, "fraud_caught": 904, "fraud_usd": 433350.0,
+                "fraud_caught_usd": 265400.0, "flagged": 1699, "good_customers_flagged": 795,
                 "first_day": "2026-09-01", "last_day": "2026-10-12"}],
     "rules": [{"reason": "VEL_5_IN_10M", "hits": 885, "fraud_hits": 576, "precision": 0.651},
               {"reason": "AMOUNT_5X_NORM", "hits": 477, "fraud_hits": 134, "precision": 0.281},

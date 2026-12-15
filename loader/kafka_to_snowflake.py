@@ -63,7 +63,8 @@ def line(m: Message) -> str:
 
 
 def file_name(topic: str, partition: int, first: int, last: int) -> str:
-    """Deterministic: the same offset range always gets the same name (what makes re-runs idempotent)."""
+    """Deterministic: the same offset range always gets the same name (one half of re-run safety: COPY INTO skips
+    files it already loaded, for 64 days; a chunk cut at a different offset gets a new name and loads again)."""
     return f"{topic}/p{partition}_{first:012d}_{last:012d}.jsonl.gz"
 
 

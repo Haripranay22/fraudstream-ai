@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("pandas")
 
-from batch.backfill import BACKFILL_VERSION, alert_record, scored_records, valid_txns  # noqa: E402
+from batch.backfill import BACKFILL_VERSION, alert_record, rejected, scored_records, unscored, valid_txns  # noqa: E402
 from streaming.schemas import ALERT_FIELDS, SCORED_FIELDS  # noqa: E402
 
 
@@ -40,3 +40,37 @@ def test_published_records_have_the_exact_contracts():
     assert rec["event_time"] == "2026-09-10T10:00:00.000Z" and rec["model_score"] is None
     a = alert_record(rec)
     assert tuple(a) == ALERT_FIELDS and a["alert_id"] == "txn:a" and a["entity_id"] == "c1"
+
+
+@pytest.mark.parametrize("over, key, why", [
+    ({"extra": 1}, "c1", "schema_mismatch"),                       # e.g. a leaked label field
+    ({"amount": 1e12}, "c1", "bad_value"),                          # too big for Decimal(12,2)
+    ({"merchant_id": None}, "c1", "null_or_bad_type"),
+    ({"amount": "12.5"}, "c1", "null_or_bad_type"),
+    ({"lat": "40.7"}, "c1", "null_or_bad_type"),
+    ({"event_time": "2026-09-10 10:00"}, "c1", "bad_event_time"),
+    ({"event_time": "2027-06-01T00:00:00.000Z"}, "c1", "future_event_time"),
+    ({"status": "pending"}, "c1", "bad_value"),
+    ({"amount": -1}, "c1", "bad_value"),
+    ({"amount": 12.345}, "c1", "bad_value"),                        # fractional cents
+    ({"currency": " "}, "c1", "bad_value"),
+    ({"lat": 123.0}, "c1", "bad_value"),
+    ({"channel": "online", "lat": None, "lon": None}, "c2", "key_mismatch"),
+])
+def test_backfill_rejects_what_ingest_quarantines(over, key, why):
+    _, _, v, ts = raw(**over)          # Kafka timestamp 2027-01-15
+    assert rejected(key, v, ts) == why
+
+
+def test_backfill_accepts_a_clean_online_txn():
+    _, _, v, ts = raw(channel="online", lat=None, lon=None)
+    assert rejected("c1", v, ts) is None
+
+
+def test_raw_older_than_scored_retention_is_not_backfilled():
+    t = "1970-01-01T00:00:00.500Z"
+    msgs = [(0, "c1", raw(i, event_time=t)[2], ms) for i, ms in (("old", 1_000), ("new", 5_000), ("done", 6_000))]
+    txns = valid_txns(msgs)
+    scored = {"done": {"kafka_ts": "1970-01-01T00:00:04.000Z"}}     # oldest scored record still in Kafka: t = 4 s
+    assert unscored(txns, scored) == {"new"}
+    assert unscored(txns, {}) == {"old", "new", "done"}

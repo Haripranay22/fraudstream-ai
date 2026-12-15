@@ -26,8 +26,9 @@ Rules (strict):
   amount_ratio vs 5x). For velocity or card testing, also look at card_recent_txns.
 - For CARD_TEST_FOLLOWUP, use card_recent_txns to say when and where the earlier small probe charges happened.
 - End with one line on how reliable that rule usually is: quote the precision from rule_track_record as a %
-  (e.g. "right 65% of the time"). If you don't have the number, say it's not available. Never call a rule
-  reliable/accurate without the number.
+  (e.g. "right 65% of the time on this synthetic data"). If you don't have the number, say it's not available.
+  Never call a rule reliable/accurate without the number. Precision here is measured on synthetic data with an
+  inflated fraud rate, so always add "on this synthetic data".
 - For merchant alerts, talk about the merchant (distinct cards, decline share); there is no single card.
 - If model_score is present, mention it once as context ("the shadow model scored it 97%"); it does not decide.
 - Only discuss facts related to the reasons that fired.
@@ -61,9 +62,14 @@ def explain(alert_id: str, run_query, client, model: str = DEFAULT_MODEL) -> dic
             except (ValueError, json.JSONDecodeError) as e:      # rejected by the whitelist: tell the model why
                 content = json.dumps({"error": str(e)})
             messages.append({"role": "tool", "tool_call_id": t.id, "content": content})
+    else:   # still asking for tools after MAX_TOOL_ROUNDS: make it answer with what it has, no more tools
+        messages.append({"role": "user", "content": "Stop calling tools. Answer now using only the results above."})
+        msg = client.chat.completions.create(model=model, messages=messages, temperature=0).choices[0].message
     answer = (msg.content or "").strip()
 
     def problems(text: str) -> list[str]:
+        if not text:
+            return ["empty answer"]
         return ungrounded(text, results, question) + [f'claim without a number: "{c}"' for c in unbacked_claims(text)]
 
     bad = problems(answer)

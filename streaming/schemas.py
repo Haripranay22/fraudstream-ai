@@ -14,6 +14,15 @@ TOPIC_ALERTS = "alerts"
 RAW_FIELDS = ("txn_id", "card_id", "customer_id", "merchant_id", "mcc", "amount", "currency",
               "channel", "lat", "lon", "status", "event_time")
 
+# Validity rules for a raw txn (#68, #71, #73). Shared by streaming/ingest.py (Spark) and batch/backfill.py (pandas),
+# so the stream and the backfill can never accept different messages.
+CHANNELS = ("online", "in_store")
+STATUSES = ("approved", "declined")
+NULLABLE = ("lat", "lon")                   # null for online txns (#41); in-store must have both (#73)
+ID_FIELDS = ("txn_id", "card_id", "customer_id", "merchant_id", "mcc", "currency")   # must not be empty strings
+MAX_FUTURE_SKEW_S = 3600                    # #71: event_time this far after the Kafka timestamp = bad clock
+MAX_AMOUNT = 10**10                         # Decimal(12,2) holds < 10^10 (#73)
+
 # fraud.labels, key = txn_id. One record per fraud txn (#27).
 LABEL_FIELDS = ("txn_id", "fraud_pattern", "attack_id", "attack_seq", "label_time")
 PATTERNS = ("velocity_burst", "impossible_travel", "amount_spike", "card_testing", "account_takeover")

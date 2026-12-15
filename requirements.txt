@@ -13,4 +13,5 @@ dbt-snowflake==1.11.6   # brings snowflake-connector-python
 
 # Stage 5: alert explainer (OpenAI tool calling over whitelisted Snowflake queries) + analyst page
 openai==3.60.0
-streamlit==1.67.0
+streamlit==1.67.0   # brings pandas + pyarrow
+# PySpark, XGBoost and the ML scoring run only in Docker: their pins are in docker/spark.Dockerfile

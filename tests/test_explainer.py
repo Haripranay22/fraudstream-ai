@@ -142,3 +142,40 @@ def test_alert_detail_is_trimmed_to_the_fired_rules():
     out = relevant(row)
     assert "travel_kmh" not in out and "amount_ratio" not in out and out["card_probes_10m"] == 3
     assert "model_score_note" in out
+
+
+class EndlessTools:
+    """Keeps asking for the same tool forever; answers only when called without tools."""
+
+    def __init__(self):
+        self.calls = []
+        self.chat = NS(completions=NS(create=self.create))
+
+    def create(self, **kw):
+        self.calls.append(kw)
+        if "tools" in kw:
+            tc = NS(id=f"c{len(self.calls)}", function=NS(name="alert_detail", arguments=json.dumps({"alert_id": "txn:t1"})))
+            return NS(choices=[NS(message=NS(content=None, tool_calls=[tc]))])
+        return NS(choices=[NS(message=NS(content="Declined: IMPOSSIBLE_TRAVEL at 1943.3 km/h.", tool_calls=None))])
+
+
+def test_model_that_never_stops_calling_tools_is_forced_to_answer():
+    client = EndlessTools()
+    out = explain("txn:t1", runner, client)
+    assert out["answer"].startswith("Declined") and not out["ungrounded"]
+    assert "tools" not in client.calls[-1]            # the last call had no tools: it had to answer
+
+
+def test_empty_answer_is_flagged_not_returned_as_fine():
+    out = explain("txn:t1", runner, FakeOpenAI(["", ""]))
+    assert out["ungrounded"] == ["empty answer"]
+
+
+@pytest.mark.parametrize("text", [
+    "The card lost $1,234 today.",                 # thousands separator
+    "Fraud rate on this rule is 37%.",             # a percentage no result contains
+    "Travel speed was 1943.9 km/h.",               # close to a real value, but not it
+])
+def test_sneaky_invented_numbers_are_caught(text):
+    assert ungrounded(text, RESULTS)
+

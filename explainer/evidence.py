@@ -40,7 +40,7 @@ def evidence(d: dict) -> list[tuple[str, str]]:
     c, out = DEFAULT, []
     for r in reasons_of(d.get("reasons")):
         if r == "VEL_5_IN_10M":
-            line = (f"{_n(d.get('card_txns_10m'))} transactions on this card within 10 minutes "
+            line = (f"{_n(d.get('card_txns_10m'))} transactions on this card within {c.velocity_window_s / 60:g} minutes "
                     f"(rule: {c.velocity_count} or more).")
         elif r == "IMPOSSIBLE_TRAVEL":
             gap_min = (d.get("travel_gap_s") or 0) / 60
@@ -54,13 +54,13 @@ def evidence(d: dict) -> list[tuple[str, str]]:
             line = (f"${_n(d.get('amount'), '{:,.2f}')} is {_n(d.get('amount_ratio'), '{:,.1f}')}× {who} usual "
                     f"{cat} spend of ${_n(d.get('baseline_mean'), '{:,.2f}')} (rule: {c.spike_ratio:g}× or more).")
         elif r == "CARD_TEST_PROBE":
-            line = (f"{_n(d.get('card_probes_10m'))} charges of ${c.probe_max_amount:g} or less within 10 minutes, "
+            line = (f"{_n(d.get('card_probes_10m'))} charges of ${c.probe_max_amount:g} or less within {c.probe_window_s / 60:g} minutes, "
                     f"{_n(d.get('card_probe_declines_10m'))} declined (rule: {c.probe_count}+ with a decline).")
         elif r == "CARD_TEST_FOLLOWUP":
             line = f"This card was flagged for card testing in the previous {c.tested_flag_s / 3600:.0f} hours."
         elif r == "CARD_TEST_MERCHANT":
             share = d.get("decline_share")
-            line = (f"{_n(d.get('distinct_cards'))} different cards made small charges here within 15 minutes"
+            line = (f"{_n(d.get('distinct_cards'))} different cards made small charges here within {c.merchant_window_s / 60:g} minutes"
                     + (f", {share:.0%} declined" if share is not None else "")
                     + f" (rule: {c.merchant_cards}+ cards, {c.merchant_min_decline_share:.0%}+ declined).")
         else:

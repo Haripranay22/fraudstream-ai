@@ -23,17 +23,14 @@ from pyspark.sql import functions as F
 from pyspark.sql import types as T
 from pyspark.sql.streaming import StreamingQueryListener
 
-from streaming.schemas import RAW_FIELDS, TOPIC_RAW
+from streaming.schemas import (CHANNELS, ID_FIELDS, MAX_FUTURE_SKEW_S, NULLABLE, RAW_FIELDS,  # noqa: F401 (re-exported)
+                               STATUSES, TOPIC_RAW)
 
 WATERMARK = "10 minutes"                    # #65: Spark forgets/drops anything older than max(event_time) - 10 min
-MAX_FUTURE_SKEW = "1 hour"                  # #71: event_time this far after the producer's send time = bad clock
+MAX_FUTURE_SKEW = f"{MAX_FUTURE_SKEW_S} seconds"   # #71: event_time this far after the Kafka record timestamp = bad clock
 MAX_OFFSETS_PER_BATCH = 20000               # default micro-batch size (Kafka messages)
 FOLLOW_TRIGGER = "5 seconds"                # --follow: one micro-batch every 5 s
 TS_FORMAT = "yyyy-MM-dd'T'HH:mm:ss.SSSX"     # producer format: 2026-09-01T13:05:07.123Z (#33)
-CHANNELS = ("online", "in_store")
-STATUSES = ("approved", "declined")
-NULLABLE = ("lat", "lon")                   # null for online txns (#41); in-store must have both (#73)
-ID_FIELDS = ("txn_id", "card_id", "customer_id", "merchant_id", "mcc", "currency")   # must not be empty strings
 JSON_NUMBER = r"^-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$"
 
 # Explicit schema, no inference (#58). amount is Decimal: money in double drifts by cents when summed (#69).
@@ -54,8 +51,8 @@ TXN_SCHEMA = T.StructType([
 if tuple(f.name for f in TXN_SCHEMA) != RAW_FIELDS:
     raise RuntimeError("TXN_SCHEMA must match RAW_FIELDS in streaming/schemas.py")
 
-# Kept for tracing + latency (2.11). kafka_ts = the Kafka record timestamp = producer send time (CreateTime,
-# wall clock), never event time: never window on it.
+# Kept for tracing + latency (2.11). kafka_ts = the Kafka record timestamp (CreateTime = when the producer sent it,
+# real wall clock; in a paced replay that is NOT the simulated event time): never window on it.
 KAFKA_COLS = ("partition", "offset", "kafka_ts")
 
 

@@ -19,7 +19,7 @@ Unticked WATCH tasks were skipped (optional, decision #54).
 - [ ] 1.06 QUIZ (optional: questions in the Stage 1 summary) — topics, partitions, offsets, brokers (3 questions)
 - [ ] 1.07 WATCH — Sec 5 "Python - Producer and Consumer"
 - [x] 1.08 SPEC → BUILD — I spec the entity model + config knobs; Claude writes `generator/config.yaml` + `generator/entities.py` (customers w/ home geo, cards, merchants w/ MCC + geo). Done: script prints sample entities
-- [x] 1.09 SPEC → BUILD — `generator/patterns.py`: I define the 4 fraud patterns (thresholds, timing, mix); Claude implements the injectors + `tests/test_patterns.py` from my spec. Done: tests pass, each pattern is generated and labeled
+- [x] 1.09 SPEC → BUILD — `generator/patterns.py`: I define the 4 fraud patterns (a 5th, account_takeover, came in #116) (thresholds, timing, mix); Claude implements the injectors + `tests/test_patterns.py` from my spec. Done: tests pass, each pattern is generated and labeled
   - Carry-over from 1.08: `status` + declines (normal low rate, high during card testing); card testing both shapes; some events sent late (event_time ≠ send time)
   - Realism adds: legit look-alikes (real travel, real big purchase, transit tap bursts); fraud rate ~0.1–0.5%; label delay on `fraud.labels` (chargebacks arrive days later)
 - [ ] 1.10 WATCH — Sec 5 "Kafka Producers In-Depth" Part 1 + Part 2
@@ -46,7 +46,7 @@ Open Stage 1 review items settled (#55-#63). Operating spec (action tiers, budge
 - [x] 2.08 SPEC → BUILD — rules evaluation vs `fraud.labels` with the #62 metric. Done: `reports/rules_v1.md` (TEST days: $ recall 0.64, cost −53% vs no rules) + 27-setting sweep (#88-#89)
 - [x] 2.09 SPEC → BUILD — `ml/`: point-in-time features, time-based split, XGBoost. Done: `ml/train.py`, VALID AP 0.84 (#90-#93)
 - [x] 2.10 SPEC → BUILD — rules vs XGBoost evaluation; model scoring in the stream. Done: `reports/rules_vs_model.md`, shadow `model_score` in `transactions.scored`, skew 0 (#94-#95)
-- [x] 2.11 SPEC → BUILD — latency (p50/p95 event_time → alert). Done: Kafka in → scored out p50 5.4 s, p95 8.3 s (#96)
+- [x] 2.11 SPEC → BUILD — latency. Done: Kafka in → start of the scoring micro-batch p50 5.4 s, p95 8.3 s (#96)
 - [x] 2.12 QUIZ + design review — I walk through Stage 2; `git tag stage-2` (8-agent review + fixes by Claude 2026-11-28, #97; your walk-through still pending: questions in PROGRESS → Stage 2 design review)
 
 ## Stage 3 — Snowflake + dbt
@@ -56,7 +56,7 @@ Snowflake-native (#98): dbt runs inside Snowflake (Workspaces / dbt Projects); a
 - [ ] 3.03 BREAK — load twice; kill a load mid-way; let a topic's retention expire before loading
 - [x] 3.04 SPEC → BUILD — `dbt/`: staging (typed, first copy wins) → MARTS (facts, dims, reconciliation) + EVAL (labels, KPIs vs #62) + leakage test. Done when: `dbt build` passes in Snowflake. Done: `make dbt-build` PASS=47 (13 models, 34 tests) in 14 s
 - [x] 3.05 SPEC → BUILD — batch backfill: score the txns Spark never scored (#72): built in Stage 4 (#104)
-- [ ] 3.06 SPEC → BUILD — metric marts / whitelisted queries for the Stage 5 explainer
+- [x] 3.06 SPEC → BUILD — metric marts / whitelisted queries for the Stage 5 explainer (built as 5.01, #108)
 - [ ] 3.07 QUIZ + design review; `git tag stage-3`
 
 ## Stage 4 — Airflow ✅
@@ -71,8 +71,8 @@ Snowflake-native (#98): dbt runs inside Snowflake (Workspaces / dbt Projects); a
 - [x] 5.02 BUILD — number check (`explainer/grounding.py`) (#109)
 - [x] 5.03 BUILD — OpenAI tool-calling explainer, `make explain ALERT=...` (#110)
 - [x] 5.04 BUILD — analyst page (Streamlit), `make app` (#111). 8 tests with a fake OpenAI client
-- [ ] 5.05 RUN (you) — add OPENAI_API_KEY, explain 3 alerts (travel, velocity, card testing), check every number against Snowflake
-- [ ] 5.06 BREAK — ask it something the whitelist can't answer; confirm it says "not available" instead of guessing
+- [~] 5.05 RUN (you) — partly: live runs during the owner's test reports (#112, #115) found and fixed wrong answers; the formal 3-alert number check is still to do — — add OPENAI_API_KEY, explain 3 alerts (travel, velocity, card testing), check every number against Snowflake
+- [~] 5.06 BREAK — partly: the retest (#115) asked about a non-rule ("Card recently tested") and the fix makes it answer "not available" — — ask it something the whitelist can't answer; confirm it says "not available" instead of guessing
 
 ## Stage 6 — AWS + docs (expand when started)
 Terraform infra → deploy → architecture diagram → final README with metrics

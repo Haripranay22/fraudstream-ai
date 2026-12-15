@@ -12,13 +12,17 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 
+from dotenv import load_dotenv
+
+from streaming import rules_core as rc
 from streaming.rules_core import DEFAULT
 
+load_dotenv()   # DB is read at import: without this, a SNOWFLAKE_DATABASE set only in .env would be ignored
 DB = os.environ.get("SNOWFLAKE_DATABASE", "FRAUDSTREAM")
 
 
-REASON_CODES = ("VEL_5_IN_10M", "IMPOSSIBLE_TRAVEL", "AMOUNT_5X_NORM", "CARD_TEST_PROBE", "CARD_TEST_FOLLOWUP",
-                "CARD_TEST_MERCHANT")
+REASON_CODES = (rc.VEL_5_IN_10M, rc.IMPOSSIBLE_TRAVEL, rc.AMOUNT_5X_NORM, rc.CARD_TEST_PROBE, rc.CARD_TEST_FOLLOWUP,
+                rc.CARD_TEST_MERCHANT)
 
 
 @dataclass(frozen=True)
@@ -101,7 +105,7 @@ APP_PERF_DAILY = f"""SELECT event_date, dollar_recall, intervention_rate, total_
 FROM {DB}.EVAL.EVAL_DAILY_KPIS WHERE fraud_txns > 0 ORDER BY event_date"""
 APP_PERF_MODEL = f"""SELECT COUNT(model_score) AS scored_by_model FROM {DB}.MARTS.FCT_TRANSACTIONS"""
 APP_PERF_COMPARE = f"""SELECT event_date, is_fraud, amount, intervened, model_score
-FROM {DB}.EVAL.EVAL_TRANSACTIONS WHERE model_score IS NOT NULL"""
+FROM {DB}.EVAL.EVAL_TRANSACTIONS"""   # all txns, not only scored ones: an unscored fraud is a miss for the model (#72)
 APP_DISPOSITION_SAVE = f"""INSERT INTO {DB}.RAW.ANALYST_DISPOSITIONS (alert_id, disposition, note, analyst, decided_at)
 SELECT %(alert_id)s, %(disposition)s, %(note)s, %(analyst)s, SYSDATE()"""
 APP_DISPOSITION_GET = f"""SELECT disposition, note, analyst, decided_at FROM {DB}.RAW.ANALYST_DISPOSITIONS

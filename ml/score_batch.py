@@ -17,9 +17,11 @@ import sys
 from datetime import datetime, timezone
 
 import pandas as pd
+from dotenv import load_dotenv
 
 from ml.features import FEATURES, featurize
 
+load_dotenv()   # DB is read at import: without this, a SNOWFLAKE_DATABASE set only in .env would be ignored
 DB = os.environ.get("SNOWFLAKE_DATABASE", "FRAUDSTREAM")
 COLS = ["txn_id", "amount", "amount_ratio", "card_txns_10m", "card_probes_10m", "card_probe_declines_10m",
         "travel_km", "travel_gap_s", "travel_kmh", "baseline_source", "channel", "status", "mcc"]

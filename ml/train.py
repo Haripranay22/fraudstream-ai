@@ -3,8 +3,8 @@
 Run (after score_stream.py): make spark JOB=ml/train.py
 Data: transactions.scored (features as the stream computed them) + fraud.labels, first copy per txn_id (#87).
 Split by event-time day (#88): TRAIN 4-21, VALID 22-28 (early stopping + action thresholds), TEST 29-42 untouched
-here (2.10 evaluates on it). Labels are instant in this replay (#39); with delays on, train only on labels whose
-label_time <= the end of VALID.
+here (2.10 evaluates on it). Labels are instant in this replay (#39); with delays on, a label_time <= end-of-VALID
+filter would be needed (NOT implemented: labels are read as-is).
 Writes data/models/xgb-v1.json (the booster) + xgb-v1.meta.json (features, thresholds, validation metrics).
 """
 

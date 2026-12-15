@@ -148,7 +148,6 @@ def expected_split(cfg: dict, n_txns: int, n_attacks: int) -> dict[str, float]:
 
 def checks(t: Tally, cfg: dict) -> list[tuple[str, bool, str]]:
     """(name, passed, detail) for every whole-topic check."""
-    fc = cfg["fraud"]
     rows = per_pattern(t)
     n_txns, n_fraud = len(t.txns), sum(r["txns"] for r in rows.values())
     orphans = [i for i in t.labels if i not in t.txns]

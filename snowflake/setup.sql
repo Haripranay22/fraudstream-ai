@@ -40,7 +40,7 @@ USE ROLE FRAUDSTREAM_ROLE;
 USE WAREHOUSE FRAUDSTREAM_WH;
 USE DATABASE FRAUDSTREAM;
 CREATE SCHEMA IF NOT EXISTS RAW COMMENT = 'Kafka messages exactly as received (JSON), loaded by loader/';
--- dbt creates STAGING, MARTS and EVAL itself (dbt/fraudstream/dbt_project.yml).
+-- dbt creates STAGING, MARTS and EVAL itself (dbt/dbt_project.yml).
 
 -- Check: should list FRAUDSTREAM_WH (SUSPENDED) and schema RAW
 SHOW WAREHOUSES LIKE 'FRAUDSTREAM_WH';

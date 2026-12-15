@@ -22,6 +22,7 @@ checkpoints/
 target/
 dbt_packages/
 logs/
+.user.yml
 
 # Terraform
 .terraform/
@@ -42,7 +43,3 @@ Thumbs.db
 # Claude Code: personal permissions stay local; agents/skills are committed
 .claude/settings.local.json
 
-# dbt
-dbt/target/
-dbt/logs/
-dbt/dbt_packages/

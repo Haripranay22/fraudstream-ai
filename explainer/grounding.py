@@ -3,12 +3,11 @@
 A number in the answer is grounded if it matches a number in the results as written, after the rounding the answer
 shows (1,943.27 -> "1,943", "1943.3"), as a percentage (0.894 -> "89%", "89.4%"), or appears inside a result value
 such as an id, a date or a time ("2026-09-05", "01:09"). 0 and 1 are always allowed ("one card", "0 declines").
-Anything else = ungrounded, and the explanation is not shown as-is.
+Anything else = ungrounded: the explainer retries once, then shows the answer with a warning naming those numbers.
 """
 
 from __future__ import annotations
 
-import json
 import re
 
 NUMBER = re.compile(r"(?<![A-Za-z_])-?\d[\d,]*(?:\.\d+)?%?")
@@ -76,10 +75,6 @@ def ungrounded(answer: str, results: list, question: str = "") -> list[str]:
             continue
         bad.append(token)
     return bad
-
-
-def as_text(results: list) -> str:
-    return json.dumps(results, default=str)
 
 
 RELIABILITY = re.compile(r"\b(reliab\w*|accura\w*|precis\w*|trustworth\w*|dependab\w*|usually (right|correct)|"

@@ -1,5 +1,6 @@
 -- fct_transactions + its label. EVAL only (#2): never read by scoring or by MARTS.
--- caught = any action but allow (merchant-alert catches are added in eval_daily_kpis).
+-- caught = any action but allow. Merchant alerts (CARD_TEST_MERCHANT) are NOT counted as catches anywhere in EVAL:
+-- they flag a merchant, not a txn, so card-testing recall here is a floor.
 select
     f.*,
     l.fraud_pattern,

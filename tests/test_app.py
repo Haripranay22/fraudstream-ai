@@ -28,7 +28,7 @@ def headings(at) -> list[str]:
 def test_page_loads_with_both_tabs_and_first_alert_open(app):
     assert [t.label for t in app.tabs] == ["Alerts", "Performance"]
     assert any("Impossible travel" in h for h in headings(app))
-    assert any("Catches" in m.value for m in app.markdown)               # performance headline rendered
+    assert any("Rules v1 catch" in m.value for m in app.markdown)             # performance headline rendered
 
 
 def test_filter_to_one_merchant_alert_never_crashes(app):

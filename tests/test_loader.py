@@ -5,7 +5,7 @@ from __future__ import annotations
 import gzip
 import json
 
-from loader.kafka_to_snowflake import TABLES, Message, copy_sql, export_topic, file_name, line, write_chunk
+from loader.kafka_to_snowflake import TABLES, Message, copy_sql, export_topic, file_name, line
 from streaming.schemas import TOPIC_RAW
 
 

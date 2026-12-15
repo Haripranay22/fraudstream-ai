@@ -13,13 +13,16 @@ import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
 
+from evaluation.metrics import TEST
 from explainer.evidence import ACTION_LABEL, MCC_NAMES, REASON_NAMES, evidence, reasons_of
 
 load_dotenv()
 DEMO = os.environ.get("FRAUDSTREAM_DEMO") == "1"
-PACED_LATENCY = "p50 5.4 s · p95 8.3 s"     # measured on a paced replay (#96); a bulk load measures backlog instead
+# Not computed from the current data: Kafka-in -> start of the scoring batch, measured once on a paced replay (#96).
+# A bulk load would measure backlog instead. Re-measure with `make spark JOB=evaluation/latency.py`.
+PACED_LATENCY = "p50 5.4 s · p95 8.3 s"
 MODEL = "data/models/xgb-v1"
-TEST_FROM_DAY = 29                           # the model's held-out days (#90): compare rules vs model only there
+TEST_FROM_DAY = TEST.first_day               # the model's held-out days (#90): compare rules vs model only there
 DISPOSITIONS = {"confirmed_fraud": "✅ Confirmed fraud", "false_positive": "❌ False positive", "unsure": "❔ Unsure"}
 st.set_page_config(page_title="Fraud alert desk", page_icon="🛡️", layout="wide")
 st.markdown("""<style>
@@ -136,14 +139,14 @@ def alert_desk() -> None:
         st.info("No alerts match the filters.")
         return
 
-    left, right = st.columns([5, 6], gap="large")
+    left, right = st.columns([6, 5], gap="large")
     with left:
         st.subheader("Alerts")
         st.caption("Click a row to open it.")
         # The selection is remembered by alert_id, not row position (bugs 1-2): a new table per filter combination,
         # so a stale row number from another filter can never point at a different alert or past the end.
         table_key = "alerts:" + "|".join(actions) + "#" + "|".join(reasons)
-        event = st.dataframe(table_view(view), hide_index=True, use_container_width=True,
+        event = st.dataframe(table_view(view), hide_index=True, width="stretch",
                              height=min(600, 38 + 35 * len(view)),
                              on_select="rerun", selection_mode="single-row", key=table_key)
         rows = event.selection.rows
@@ -201,12 +204,12 @@ def detail_panel(alert: pd.Series) -> None:
                     r["event_time"] = r["event_time"].map(ts)
                     r["action"] = r["action"].map(ACTION_LABEL).fillna(r["action"])
                     r["mcc"] = r["mcc"].map(lambda m: MCC_NAMES.get(str(m), m))
-                    st.dataframe(r, hide_index=True, use_container_width=True)
+                    st.dataframe(r, hide_index=True, width="stretch")
 
     disposition_box(alert["alert_id"])
 
     st.divider()
-    if st.button("✨ Explain with AI", type="primary", use_container_width=True, key=f"explain:{alert['alert_id']}"):
+    if st.button("✨ Explain with AI", type="primary", width="stretch", key=f"explain:{alert['alert_id']}"):
         if DEMO:
             st.info("Demo mode: the AI explanation needs Snowflake + OPENAI_API_KEY (run `make app`).")
         elif not os.environ.get("OPENAI_API_KEY"):
@@ -273,7 +276,7 @@ def disposition_box(alert_id: str) -> None:
     note = st.text_input("Note (optional)", key=f"note:{alert_id}", placeholder="e.g. customer confirmed by phone")
     cols = st.columns(3)
     for col, (value, label) in zip(cols, DISPOSITIONS.items()):
-        if col.button(label, key=f"disp:{value}:{alert_id}", use_container_width=True):
+        if col.button(label, key=f"disp:{value}:{alert_id}", width="stretch"):
             save_disposition(alert_id, value, note)
             st.rerun()
 
@@ -289,10 +292,12 @@ def performance_tab() -> None:
     recall = t["fraud_caught"] / t["fraud_txns"] if t["fraud_txns"] else 0
     usd_recall = t["fraud_caught_usd"] / t["fraud_usd"] if t["fraud_usd"] else 0
     precision = (t["flagged"] - t["good_customers_flagged"]) / t["flagged"] if t["flagged"] else 0
-    st.markdown(f"#### Catches **{usd_recall:.0%}** of fraud dollars at **{precision:.0%}** precision, "
-                f"deciding within seconds ({PACED_LATENCY})")
-    st.caption(f"Synthetic data with known fraud labels (EVAL schema, evaluation only: the scoring stream and the AI "
-               f"never see labels). Days {ts(t['first_day'])[:10]} to {ts(t['last_day'])[:10]}, rules v1. "
+    st.markdown(f"#### Rules v1 catch **{usd_recall:.0%}** of fraud dollars; **{precision:.0%}** of their flags are "
+                f"fraud. Decisions within seconds (latency {PACED_LATENCY}, paced replay)")
+    st.caption(f"Synthetic data at an inflated fraud rate (~1.5% vs a real 0.1-0.2%), with known but noisy labels "
+               f"(EVAL schema, evaluation only: the scoring stream and the AI never see labels). All days "
+               f"{ts(t['first_day'])[:10]} to {ts(t['last_day'])[:10]}, including the days v1's thresholds were set "
+               "on, so this is in-sample for the rules: the held-out comparison below is the fair test. "
                "Per-transaction view: card-testing caught by merchant alerts isn't counted here.")
 
     c1, c2, c3, c4 = st.columns(4)
@@ -300,7 +305,7 @@ def performance_tab() -> None:
     c1.caption(f"{money(t['fraud_caught_usd'])} of {money(t['fraud_usd'])}")
     c2.metric("Fraud txns caught (recall)", f"{recall:.0%}")
     c2.caption(f"{int(t['fraud_caught']):,} of {int(t['fraud_txns']):,} · {int(t['fraud_txns'] - t['fraud_caught']):,} missed")
-    c3.metric("Precision of flags", f"{precision:.0%}")
+    c3.metric("Flag precision (all interventions)", f"{precision:.0%}")
     c3.caption(f"{int(t['flagged'] - t['good_customers_flagged']):,} of {int(t['flagged']):,} flagged txns were fraud")
     c4.metric("Good transactions flagged", f"{int(t['good_customers_flagged']):,}")
     c4.caption(f"{t['good_customers_flagged'] / t['txns']:.2%} of all {int(t['txns']):,} txns")
@@ -312,7 +317,7 @@ def performance_tab() -> None:
         r["reason"] = r["reason"].map(lambda x: REASON_NAMES.get(x, x))
         r["precision"] = r["precision"].map(lambda x: f"{x:.0%}")
         st.dataframe(r.rename(columns={"reason": "Rule", "hits": "Hits", "fraud_hits": "Fraud", "precision": "Precision"}),
-                     hide_index=True, use_container_width=True)
+                     hide_index=True, width="stretch")
     with b:
         st.markdown("**Recall per fraud pattern**")
         pt = p["patterns"].copy()
@@ -320,7 +325,7 @@ def performance_tab() -> None:
         pt["$ recall"] = (pt["caught_usd"] / pt["fraud_usd"]).map(lambda x: f"{x:.0%}")
         st.dataframe(pt[["fraud_pattern", "fraud_txns", "caught", "txn recall", "$ recall"]]
                      .rename(columns={"fraud_pattern": "Pattern", "fraud_txns": "Fraud txns", "caught": "Caught"}),
-                     hide_index=True, use_container_width=True)
+                     hide_index=True, width="stretch")
 
     if not p["daily"].empty:
         daily = p["daily"].set_index("event_date").astype(float)
@@ -336,7 +341,7 @@ def performance_tab() -> None:
             y=alt.Y("flagged:Q", title=None, axis=alt.Axis(format="%"),
                     scale=alt.Scale(domain=[0, max(0.035, float(flagged["flagged"].max()) * 1.1)])))
         budget = alt.Chart(pd.DataFrame({"y": [0.03]})).mark_rule(strokeDash=[6, 4], color="#d94f5c").encode(y="y:Q")
-        d2.altair_chart(line + budget, use_container_width=True)
+        d2.altair_chart(line + budget, width="stretch")
 
     model_comparison(p)
     analyst_summary(p["dispositions"])
@@ -362,9 +367,12 @@ def model_comparison(p: dict) -> None:
         return
     c = c.copy()
     c["event_date"] = pd.to_datetime(c["event_date"])
-    day = (c["event_date"] - c["event_date"].min()).dt.days + 1
-    held_out = c[day >= TEST_FROM_DAY] if (day >= TEST_FROM_DAY).any() else c
-    model_flag = held_out["model_score"].astype(float) >= th["step_up"]
+    day = (c["event_date"] - c["event_date"].min()).dt.days + 1      # day 1 = first day of ALL txns (as in train.py)
+    held_out = c[day >= TEST_FROM_DAY]
+    if held_out.empty:
+        st.warning(f"No data from day {TEST_FROM_DAY} on: nothing held out to compare on.")
+        return
+    model_flag = held_out["model_score"].astype(float) >= th["step_up"]   # unscored txn (NaN) = not flagged
     rows = {}
     for name, flag in (("Rules v1", held_out["intervened"].astype(bool)), ("XGBoost", model_flag),
                        ("Rules + XGBoost", held_out["intervened"].astype(bool) | model_flag)):
@@ -373,9 +381,11 @@ def model_comparison(p: dict) -> None:
                       "Fraud txns caught": f"{(flag & fraud).sum() / max(fraud.sum(), 1):.0%}",
                       "Precision": f"{(flag & fraud).sum() / max(flag.sum(), 1):.0%}",
                       "Txns flagged": f"{flag.mean():.2%}"}
-    st.dataframe(pd.DataFrame(rows).T, use_container_width=True)
-    st.caption(f"Held-out days only ({len(held_out):,} txns; the model never trained on them). XGBoost flags = "
-               f"score ≥ {th['step_up']:.2f} (its step-up threshold). It runs in shadow mode: it doesn't decide yet.")
+    st.dataframe(pd.DataFrame(rows).T, width="stretch")
+    st.caption(f"Held-out days only (day {TEST_FROM_DAY} on, {len(held_out):,} txns; the model never trained on "
+               f"them). Every txn counts, scored or not: a fraud the model never scored is a miss. XGBoost flags = "
+               f"score ≥ {th['step_up']:.2f} (its step-up threshold). It runs in shadow mode: it doesn't decide yet. "
+               "Merchant alerts are not counted for either side here (reports/rules_vs_model.md counts them).")
 
 
 def analyst_summary(d: pd.DataFrame) -> None:

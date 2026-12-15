@@ -72,8 +72,9 @@ explain:      ## Stage 5: explain one alert, e.g. make explain ALERT=txn:<txn_id
 app:          ## Stage 5: fraud alert desk (alerts + why + AI explanation) at http://localhost:8501
 	$(PY) -m streamlit run explainer/app.py
 
+app-demo: export FRAUDSTREAM_DEMO=1   # target-specific: works in cmd.exe and bash
 app-demo:     ## Stage 5: same page on built-in sample alerts (no Snowflake/OpenAI needed)
-	FRAUDSTREAM_DEMO=1 $(PY) -m streamlit run explainer/app.py
+	$(PY) -m streamlit run explainer/app.py
 
 model-scores: ## shadow-score every txn in Snowflake with the trained model (after make spark JOB=ml/train.py)
 	docker compose --profile airflow run --rm --no-deps --entrypoint python3 airflow -m ml.score_batch
