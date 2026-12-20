@@ -2,9 +2,9 @@
 
 Real-time card fraud detection: Kafka → Spark Structured Streaming → Snowflake/dbt → Airflow, with an LLM analyst that explains alerts using only SQL-verified numbers.
 
-Status: Stages 1-5 built; Stages 1-4 verified end to end on a real Snowflake account. Stage 6 (AWS) not started. Design decisions: [PROGRESS.md](PROGRESS.md) (#1-#120), plan: [ROADMAP.md](ROADMAP.md).
+Status: Stages 1-5 built; Stages 1-4 verified end to end on a real Snowflake account. Stage 6 (AWS) not started. Design decisions: [PROGRESS.md](PROGRESS.md) (#1-#121), plan: [ROADMAP.md](ROADMAP.md).
 
-> **Numbers below are from the pre-#116 dataset** (before look-alike legit traffic, account takeover and noisy labels were added). They will be refreshed after the next full re-run. An offline replay of the new data gives rules v1 ~59% of fraud $ caught and XGBoost ~73% (held-out days, noisy labels).
+> Numbers are from the full re-run on the harder dataset (#116, #117, #120: look-alike legit traffic, account takeover, noisy labels), 2026-12-15, unless marked otherwise.
 
 ## Quickstart
 
@@ -44,7 +44,7 @@ make spark-test             # Spark + pandas tests in the container
 
 **Delivery guarantees.** The producer uses `acks=all` and idempotence, so retries inside one run never duplicate a message. With one broker (replication factor 1), `acks=all` adds no durability locally; the setting is there for a real cluster. A producer restart resends everything with the same `txn_id`s, so delivery is at-least-once. Downstream dedupes on `txn_id` (the check, Spark ingest and dbt staging all keep the first copy). The consumer commits only after a passing report, so a crash means a re-read, never a skip. Nothing here is exactly-once.
 
-**Verified** (seed 42, 42-day config, clean topics, 2026-11-27): 185,571 raw + 2,787 labels, 1.50% fraud, all 7 checks pass. Spark smoke job read all 185,571 in 10 micro-batches. (Stage 1, 14-day config: 60,589 raw + 910 labels.)
+**Verified** (seed 42, 42-day config, clean topics, 2026-12-15): 186,698 raw + 2,831 labels, 1.52% labeled fraud, all 7 checks pass. (2026-11-27, pre-#116 data: Spark smoke job read all 185,571 in 10 micro-batches. Stage 1, 14-day config: 60,589 raw + 910 labels.)
 
 **Failure behavior** (break experiments, [PROGRESS.md](PROGRESS.md) → Break log):
 - (14-day runs) Broker down 31 s mid-produce: deliveries paused, then all 61,499 landed; 0 lost, 0 duplicates.
@@ -88,14 +88,17 @@ make spark JOB=evaluation/compare.py                # reports/rules_vs_model.md
 
 | | rules v1 | XGBoost | rules + model |
 |---|---|---|---|
-| Fraud $ caught | 64% | 89% | 90% |
-| Cost vs no system (assumed costs: #62, #93) | −53% | −85% | −86% |
-| Txns intervened | 1.0% | 2.9% | 3.1% |
-| Meets the operating limits (#62) | yes | no (step-up 6.1 FP per fraud > 5) | no |
+| Fraud $ caught | 65% | 72% | 75% |
+| Fraud txns caught | 41% | 69% | 72% |
+| Cost vs no system (assumed costs: #62, #93) | −51% | −67% | −70% |
+| Txns intervened | 1.1% | 2.3% | 2.7% |
+| Meets the operating limits (#62) | yes | no (step-up 6.5 FP per fraud > 5) | no |
+
+Measured against the *noisy* labels, as a real team would (5% of attacks never reported, some disputes are not fraud). Account takeover: 0% caught by everything, as designed (no login/device signals). Impossible travel: only ~29% of its $ caught, because slow attacks stay under 900 km/h and the false disputes filed under it can't be caught. Before the harder data, the same table read 64% / 89% / 90%: the model's lead shrank most, because the look-alikes took away its easy signals. Details: [reports/rules_vs_model.md](reports/rules_vs_model.md).
 
 **How to read it:** the model *recovers the generator's injected patterns*; it is not evidence about real fraud. At 1.5% oversampled fraud (#28), precision and false alarms per fraud look ~10× better than they would at a real 0.1–0.2%. Costs rest on assumed unit costs and an assumed 80% step-up stop rate; the ranking holds at 60% and 100% too (`reports/rules_vs_model.md`). No confidence intervals (one seed, ~40–50 attacks per pattern on test days).
 
-So the model runs in **shadow mode**: its score is logged on every txn, the rules still decide. Rules + merchant alerts catch card testing the model can't see (one txn per card); the model catches velocity bursts and spikes the rules miss. Latency, Kafka in → start of the scoring micro-batch: **p50 5.4 s, p95 8.3 s** on one laptop-sized container at ~26 txn/s with 5 s triggers (the batch's own ~1–3 s of work comes on top): near-real-time post-authorization, not inline auth (#63).
+So the model runs in **shadow mode**: its score is logged on every txn, the rules still decide. Rules + merchant alerts catch card testing the model can't see (one txn per card); the model catches velocity bursts the rules miss (77% vs 50% of their $). Latency, Kafka in → start of the scoring micro-batch: **p50 5.4 s, p95 8.3 s** on one laptop-sized container at ~26 txn/s with 5 s triggers (the batch's own ~1–3 s of work comes on top): near-real-time post-authorization, not inline auth (#63).
 
 **Failure behavior:** Spark killed mid-stream and restarted → identical decisions to a clean run (checkpoint = offsets log + commits log + state store). A full re-produce is dropped by the watermark, not double-scored. A far-future `event_time` is quarantined instead of pushing the watermark ahead and silently dropping everything after it. Delivery to Kafka is at-least-once; consumers keep the first copy per `txn_id` / `alert_id`.
 
@@ -118,7 +121,7 @@ make load        # Kafka -> RAW (safe to re-run: resumes after what Snowflake al
 make dbt-build   # build + test all models (or run the dbt/ project inside Snowflake Workspaces)
 ```
 
-**Verified** (2026-12-13, trial account): RAW = Kafka for all 4 topics (185,571 / 2,787 / 185,571 / 1,760); `dbt build` 13 models + 34 tests pass (now 15 models: model scores and dispositions were added in Stage 5), including a test that fails if a label column appears anywhere but EVAL and stg_labels. Kafka keeps scored txns and alerts only 7 days, so the load must run at least weekly; the DAG runs it daily (#101).
+**Verified** (trial account): RAW = Kafka for all 4 topics (2026-12-15: 186,698 / 2,831 / 186,698 / 1,894); `dbt build` 15 models + 39 tests pass, including a test that fails if a label column appears anywhere but EVAL and stg_labels. Kafka keeps scored txns and alerts only 7 days, so the load must run at least weekly; the DAG runs it daily (#101).
 
 ## Stage 4: Airflow
 
@@ -134,7 +137,7 @@ make airflow-up      # Airflow UI: http://localhost:8081 (no login locally)
 make airflow-run     # trigger one run now (it also runs daily)
 make airflow-down
 ```
-**Verified** (2026-12-13, owner's laptop): all 6 tasks then in the DAG green in 1 min 39 s (measured before `model_scores` was added, #113), Snowflake included. Failures retry once, then land in `data/pipeline_failures.log`. The backfill scores any txn the stream dropped as too late, and re-sends any alert a crash left unsent; a re-run sends nothing.
+**Verified** (owner's laptop): all 7 tasks green on the harder data (2026-12-15); the first green run took 1 min 39 s (2026-12-13, 6 tasks, before `model_scores`, #113), Snowflake included. Failures retry once, then land in `data/pipeline_failures.log`. The backfill scores any txn the stream dropped as too late, and re-sends any alert a crash left unsent; a re-run sends nothing.
 
 ## Stage 5: AI alert explainer
 
