@@ -82,17 +82,17 @@ def runner(name, params):
 def test_grounded_answer_passes_first_time():
     client = FakeOpenAI(["Declined: 1,507 km apart at 1,943 km/h."])
     out = explain("txn:t1", runner, client)
-    assert out["ungrounded"] == [] and out["queries"] == [{"query": "alert_detail", "params": {"alert_id": "txn:t1"},
-                                                           "rows": 1}]
+    assert out.status == "ok"
+    assert [q.model_dump() for q in out.queries] == [{"query": "alert_detail", "params": {"alert_id": "txn:t1"}, "rows": 1}]
     assert len(client.calls) == 2 and client.calls[0]["temperature"] == 0
 
 
 def test_ungrounded_answer_gets_one_retry_then_is_flagged():
     client = FakeOpenAI(["Declined: 1,507 km at 1,943 km/h, 12 prior frauds.", "Declined: 1,507 km apart."])
     out = explain("txn:t1", runner, client)
-    assert out["ungrounded"] == [] and out["answer"] == "Declined: 1,507 km apart."
+    assert out.status == "ok" and out.explanation == "Declined: 1,507 km apart."
     still_bad = explain("txn:t1", runner, FakeOpenAI(["12 frauds.", "Still 12 frauds."]))
-    assert still_bad["ungrounded"] == ["12"]
+    assert still_bad.status == "ungrounded" and still_bad.unbacked_numbers == ["12"]
 
 
 def test_any_reliability_claim_by_the_model_is_caught():
@@ -120,7 +120,7 @@ def test_same_query_twice_runs_once():
             return NS(choices=[NS(message=NS(content="ok", tool_calls=None))])
 
     out = explain("txn:t1", counting_runner, Twice([]))
-    assert calls == ["alert_detail"] and len(out["queries"]) == 1
+    assert calls == ["alert_detail"] and len(out.queries) == 1
 
 
 def test_merchant_alert_detail_ignores_the_trigger_txns_card_features():
@@ -161,13 +161,13 @@ class EndlessTools:
 def test_model_that_never_stops_calling_tools_is_forced_to_answer():
     client = EndlessTools()
     out = explain("txn:t1", runner, client)
-    assert out["answer"].startswith("Declined") and not out["ungrounded"]
+    assert out.explanation.startswith("Declined") and out.status == "ok"
     assert "tools" not in client.calls[-1]            # the last call had no tools: it had to answer
 
 
-def test_empty_answer_is_flagged_not_returned_as_fine():
+def test_empty_answer_twice_counts_as_no_answer():
     out = explain("txn:t1", runner, FakeOpenAI(["", ""]))
-    assert out["ungrounded"] == ["empty answer"]
+    assert out.status == "llm_unavailable" and out.explanation is None
 
 
 @pytest.mark.parametrize("text", [
@@ -218,10 +218,10 @@ def test_a_date_or_count_does_not_back_a_percentage():
 
 def test_track_record_is_the_fired_rules_and_written_by_code():
     out = explain(ALERT, record_runner, FakeOpenAI(["Step-up: $981.50 is 7.7 times the usual spend."]))
-    assert out["ungrounded"] == []
-    assert out["answer"].endswith("Rule track record: AMOUNT_5X_NORM hits were fraud 19.6% of the time (104 of 531) "
-                                  "on this synthetic data.")
-    assert [q["params"] for q in out["queries"] if q["query"] == "rule_track_record"] == [{"reason": "AMOUNT_5X_NORM"}]
+    assert out.status == "ok"
+    assert out.track_record == ("Rule track record: AMOUNT_5X_NORM hits were fraud 19.6% of the time (104 of 531) "
+                                "on this synthetic data.")
+    assert [q.params for q in out.queries if q.query == "rule_track_record"] == [{"reason": "AMOUNT_5X_NORM"}]
 
 
 def test_track_record_covers_every_fired_rule_and_says_when_there_is_none():
@@ -235,8 +235,9 @@ def test_track_record_covers_every_fired_rule_and_says_when_there_is_none():
 def test_the_models_own_reliability_claim_is_retried_then_flagged():
     claim = "Step-up on amount. The rule is right about 65% of the time."
     fixed = explain(ALERT, record_runner, FakeOpenAI([claim, "Step-up on amount."]))
-    assert fixed["ungrounded"] == [] and "65%" not in fixed["answer"]
-    assert explain(ALERT, record_runner, FakeOpenAI([claim, claim]))["ungrounded"]
+    assert fixed.status == "ok" and "65%" not in fixed.explanation
+    still_bad = explain(ALERT, record_runner, FakeOpenAI([claim, claim]))
+    assert still_bad.status == "ungrounded" and still_bad.unbacked_numbers == ["65%"] and still_bad.reliability_claims
 
 
 def test_the_model_cannot_call_the_track_record_itself():
@@ -251,7 +252,7 @@ def test_the_model_cannot_call_the_track_record_itself():
     client = Guesser([])
     out = explain(ALERT, record_runner, client)
     assert "not available" in client.calls[1]["messages"][3]["content"]
-    assert "VEL_5_IN_10M" not in out["answer"]
+    assert "VEL_5_IN_10M" not in out.track_record
 
 
 def test_the_model_always_gets_the_fired_rules_threshold():

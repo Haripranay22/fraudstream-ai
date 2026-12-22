@@ -212,26 +212,34 @@ def detail_panel(alert: pd.Series) -> None:
     if st.button("✨ Explain with AI", type="primary", width="stretch", key=f"explain:{alert['alert_id']}"):
         if DEMO:
             st.info("Demo mode: the AI explanation needs Snowflake + OPENAI_API_KEY (run `make app`).")
-        elif not os.environ.get("OPENAI_API_KEY"):
-            st.error("Add OPENAI_API_KEY to .env, then restart the app.")
         else:
-            from openai import OpenAI
-
-            from explainer.explain import DEFAULT_MODEL, explain
+            from explainer.explain import explain
+            from explainer.llm import make_client, model_from_env, policy_from_env
             with st.spinner("The model can only run whitelisted queries; every number is checked…"):
-                out = explain(alert["alert_id"], run, OpenAI(), os.environ.get("OPENAI_MODEL", DEFAULT_MODEL))
-            st.markdown(out["answer"])
-            if out["ungrounded"]:
-                st.warning("Couldn't verify: " + "; ".join(out["ungrounded"]) + ". Treat those parts with care.")
-            else:
-                st.markdown("<span class='verified'>✅ Every number was checked against the query results.</span>",
-                            unsafe_allow_html=True)
-            st.caption("Queries run: " + ", ".join(q["query"] for q in out["queries"]))
+                out = explain(alert["alert_id"], run, make_client(), model_from_env(), policy_from_env())
+            show_explanation(out)
 
     with st.expander("Raw alert data"):
         clean = {k: (reasons_of(v) if k == "reasons" else ts(v) if k == "event_time" else v)
                  for k, v in d.items() if v is not None}
         st.json(clean)
+
+
+def show_explanation(out) -> None:
+    if out.status == "llm_unavailable":
+        st.warning("The AI explanation isn't available right now (or OPENAI_API_KEY isn't set). The rule evidence above "
+                   "is complete: you can decide without it.")
+    else:
+        st.markdown(out.explanation)
+    if out.track_record:
+        st.markdown(out.track_record)
+    if out.status == "ungrounded":
+        st.warning("Couldn't verify: " + "; ".join(out.unbacked_numbers + out.reliability_claims)
+                   + ". Treat those parts with care.")
+    elif out.status == "ok":
+        st.markdown("<span class='verified'>✅ Every number was checked against the query results.</span>",
+                    unsafe_allow_html=True)
+    st.caption("Queries run: " + ", ".join(q.query for q in out.queries))
 
 
 # ---- analyst feedback (#114) ---------------------------------------------------------------------------------
