@@ -2,7 +2,7 @@
 
 Real-time card fraud detection: Kafka → Spark Structured Streaming → Snowflake/dbt → Airflow, with an LLM analyst that explains alerts using only SQL-verified numbers.
 
-Status: Stages 1-5 built; Stages 1-4 verified end to end on a real Snowflake account. Stage 6 (AWS) not started. Design decisions: [PROGRESS.md](PROGRESS.md) (#1-#123), plan: [ROADMAP.md](ROADMAP.md).
+Status: Stages 1-5 built; Stages 1-4 verified end to end on a real Snowflake account. Stage 6 (AWS) not started. Design decisions: [PROGRESS.md](PROGRESS.md) (#1-#126), plan: [ROADMAP.md](ROADMAP.md).
 
 > Numbers are from the full re-run on the harder dataset (#116, #117, #120: look-alike legit traffic, account takeover, noisy labels), 2026-12-15, unless marked otherwise.
 
@@ -161,6 +161,28 @@ Each alert can be marked ✅ confirmed fraud / ❌ false positive / ❔ unsure (
 ![Fraud alert desk](docs/alert_desk.png)
 ![Performance tab](docs/performance_tab.png)
 The model never writes SQL and never sees a transaction's fraud label. Needs `OPENAI_API_KEY` (and optionally `OPENAI_MODEL`) in `.env`.
+
+### API
+
+The same explainer over HTTP (FastAPI, `api/`), for a tool that isn't the alert desk.
+```bash
+make api-demo        # sample alerts, no Snowflake/OpenAI; docs at http://localhost:8000/docs
+make api             # Snowflake + OpenAI (or in Docker: docker compose --profile api up --build api)
+
+ALERT=txn:48e430af-d42f-484c-acdf-e7c493b291df      # a sample alert (demo mode)
+curl localhost:8000/health
+curl -X POST localhost:8000/alerts/$ALERT/explain
+curl -X POST localhost:8000/alerts/$ALERT/disposition -H 'Idempotency-Key: 7f3a' \
+     -H 'Content-Type: application/json' -d '{"decision": "confirmed", "analyst": "sam", "note": "customer called"}'
+```
+**When the model fails** (`explainer/llm.py`, #124):
+- Each call gets 20 s, a whole explanation 45 s of model time. The SDK's hidden retries are off.
+- Timeouts, connection errors, 429 and 5xx: up to 3 tries, waiting about 1 s then 2 s, with jitter. Other 4xx: no retry.
+- Still no answer: HTTP 200 with `status: "llm_unavailable"`, the rule reasons, evidence and track record, and no AI text.
+- A number no query supports: one correction, then `status: "ungrounded"` with the numbers listed. A person always decides.
+- Repeating a decision with the same `Idempotency-Key` returns the first record (200, not 201) and stores nothing new.
+
+Limits: no login (local use only), and one API process (Snowflake can't enforce a unique key, #126).
 
 ## Synthetic data
 
