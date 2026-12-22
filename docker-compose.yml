@@ -123,6 +123,23 @@ services:
       airflow-db:
         condition: service_healthy
 
+  # Stage 5: the API (#125). `docker compose --profile api up --build api`; needs no other service here.
+  api:
+    build: { context: docker, dockerfile: api.Dockerfile }
+    image: fraudstream-api:1
+    profiles: ["api"]
+    working_dir: /app
+    command: uvicorn api.main:app --host 0.0.0.0 --port 8000
+    env_file:
+      - path: .env               # SNOWFLAKE_* and OPENAI_*
+        required: false
+    environment:
+      FRAUDSTREAM_DEMO: ${FRAUDSTREAM_DEMO:-}   # 1 = sample alerts, no Snowflake/OpenAI
+    ports:
+      - "127.0.0.1:8000:8000"    # this machine only: the API has no login
+    volumes:
+      - .:/app:ro
+
 volumes:
   kafka-data:
   spark-work:
