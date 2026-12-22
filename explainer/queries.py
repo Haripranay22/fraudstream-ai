@@ -109,6 +109,13 @@ APP_PERF_COMPARE = f"""SELECT event_date, is_fraud, amount, intervened, model_sc
 FROM {DB}.EVAL.EVAL_TRANSACTIONS"""   # all txns, not only scored ones: an unscored fraud is a miss for the model (#72)
 APP_DISPOSITION_SAVE = f"""INSERT INTO {DB}.RAW.ANALYST_DISPOSITIONS (alert_id, disposition, note, analyst, decided_at)
 SELECT %(alert_id)s, %(disposition)s, %(note)s, %(analyst)s, SYSDATE()"""
+# The API's write (#126): the same Idempotency-Key never adds a second row
+APP_DISPOSITION_SAVE_ONCE = f"""MERGE INTO {DB}.RAW.ANALYST_DISPOSITIONS t
+USING (SELECT %(key)s AS idempotency_key) s ON t.idempotency_key = s.idempotency_key
+WHEN NOT MATCHED THEN INSERT (alert_id, disposition, note, analyst, decided_at, idempotency_key)
+VALUES (%(alert_id)s, %(disposition)s, %(note)s, %(analyst)s, SYSDATE(), %(key)s)"""
+APP_DISPOSITION_BY_KEY = f"""SELECT alert_id, disposition, note, analyst, decided_at FROM {DB}.RAW.ANALYST_DISPOSITIONS
+WHERE idempotency_key = %(key)s ORDER BY decided_at LIMIT 1"""
 APP_DISPOSITION_GET = f"""SELECT disposition, note, analyst, decided_at FROM {DB}.RAW.ANALYST_DISPOSITIONS
 WHERE alert_id = %(alert_id)s ORDER BY decided_at DESC LIMIT 1"""
 APP_DISPOSITION_SUMMARY = f"""WITH latest AS (

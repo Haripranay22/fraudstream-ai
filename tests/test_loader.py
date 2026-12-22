@@ -107,5 +107,6 @@ def test_raw_sql_renders_four_tables():
 def test_raw_statements_are_whole_create_statements():
     from loader.kafka_to_snowflake import raw_statements
     stmts = raw_statements()
-    assert len(stmts) == 9 and all(s.startswith("CREATE ") for s in stmts)   # schema, format, stage, 4 topics, 2 app tables
+    assert len(stmts) == 10 and all(s.startswith(("CREATE ", "ALTER ")) for s in stmts)
+    # schema, format, stage, 4 topics, 2 app tables, 1 added column
     assert not any("--" in s for s in stmts)
