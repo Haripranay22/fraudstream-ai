@@ -43,7 +43,7 @@ Open Stage 1 review items settled (#55-#63). Operating spec (action tiers, budge
 - [x] 2.05 SPEC → BUILD — `streaming/rules.py`: my 4 rules (threshold, reason code, action tier per #62) + tests. Done: rules_core (32 host tests) + rules/profiles (40 Spark tests incl. ingest); sanity run on 42 days (#74-#82)
 - [x] 2.06 SPEC → BUILD — `score_stream.py` → `transactions.scored` + `alerts`: output schema, checkpoint, sink guarantees. Done: 185,571 scored + 1,760 alerts (20k-message batches; 1,753 with 2k batches, see 2.07), `make check-scored` 10/10 PASS (#83-#87)
 - [x] 2.07 BREAK — kill Spark mid-stream, restart from the checkpoint, check output duplicates (run by Claude 2026-11-27; see Break log)
-- [x] 2.08 SPEC → BUILD — rules evaluation vs `fraud.labels` with the #62 metric. Done: `reports/rules_v1.md` (TEST days: $ recall 0.64, cost −53% vs no rules) + 27-setting sweep (#88-#89)
+- [x] 2.08 SPEC → BUILD — rules evaluation vs `fraud.labels` with the #62 metric. Done: `reports/rules_v1.md` (TEST days: $ recall 0.65, cost −51% vs no rules, #122) + 27-setting sweep (#88-#89)
 - [x] 2.09 SPEC → BUILD — `ml/`: point-in-time features, time-based split, XGBoost. Done: `ml/train.py`, VALID AP 0.84 (#90-#93)
 - [x] 2.10 SPEC → BUILD — rules vs XGBoost evaluation; model scoring in the stream. Done: `reports/rules_vs_model.md`, shadow `model_score` in `transactions.scored`, skew 0 (#94-#95)
 - [x] 2.11 SPEC → BUILD — latency. Done: Kafka in → start of the scoring micro-batch p50 5.4 s, p95 8.3 s (#96)

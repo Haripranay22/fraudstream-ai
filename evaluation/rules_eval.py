@@ -90,7 +90,7 @@ def main() -> None:
     sweep_view = tune.set_index(key)[show].sort_values("cost_total")
 
     report = [f"# Rules evaluation ({RULES_VERSION}, 2.08)", "",
-              "Synthetic data, seed 42, 42 simulated days, 1.5% fraud (oversampled, #28). Labels are instant (#39).",
+              "Synthetic data, seed 42, 42 simulated days, 1.5% fraud (oversampled, #28). Labels are instant (#39) and noisy (#116, #117).",
               "Thresholds of v1 were set looking at all days: **only TEST days (29-42) are held out.**",
               "Denominator = every labeled fraud txn, scored or not (#72). Costs and limits: decision #62.",
               "Costs are **assumptions** (#62 unit costs, #93: a step-up stops 80% of fraud). At 1.5% prevalence, precision and "
