@@ -32,7 +32,7 @@ def test_queries_are_read_only_and_never_read_labels():
 
 
 def test_tool_schemas_cover_the_whitelist():
-    assert {t["function"]["name"] for t in tool_schemas()} == set(QUERIES)
+    assert {t["function"]["name"] for t in tool_schemas()} == set(QUERIES) - {"rule_track_record"}   # code-only (#123)
 
 
 def test_rule_definitions_quote_the_live_thresholds():
@@ -95,11 +95,12 @@ def test_ungrounded_answer_gets_one_retry_then_is_flagged():
     assert still_bad["ungrounded"] == ["12"]
 
 
-def test_reliability_claims_need_a_number():
-    from explainer.grounding import unbacked_claims
-    assert unbacked_claims("This rule is reliable. It fired on 6 txns.") == ["This rule is reliable."]
-    assert unbacked_claims("The rule is right 65% of the time, so it is fairly reliable.") == []
-    assert unbacked_claims("Its precision is not available.") == []
+def test_any_reliability_claim_by_the_model_is_caught():
+    from explainer.grounding import reliability_claims
+    assert reliability_claims("This rule is reliable. It fired on 6 txns.") == ["This rule is reliable."]
+    assert reliability_claims("The rule is right about 19.5% of the time.") == ["The rule is right about 19.5% of the time."]
+    assert reliability_claims("Its precision is not available.")
+    assert reliability_claims("The shadow model scored it 97%. The travel speed was 1,943.3 km/h.") == []
 
 
 def test_same_query_twice_runs_once():
@@ -131,8 +132,6 @@ def test_rule_track_record_only_accepts_real_reason_codes():
     assert validate("rule_track_record", {"reason": "CARD_TEST_FOLLOWUP"})
     with pytest.raises(ValueError):
         validate("rule_track_record", {"reason": "Card recently tested"})
-    schema = next(t for t in tool_schemas() if t["function"]["name"] == "rule_track_record")
-    assert schema["function"]["parameters"]["properties"]["reason"]["enum"] == list(REASON_CODES)
 
 
 def test_alert_detail_is_trimmed_to_the_fired_rules():
@@ -179,3 +178,104 @@ def test_empty_answer_is_flagged_not_returned_as_fine():
 def test_sneaky_invented_numbers_are_caught(text):
     assert ungrounded(text, RESULTS)
 
+
+# ---- #123: the AI once said "right about 65% of the time" (real figure: 19.5%) and the check passed it -----------
+
+ALERT = "txn:0061a016-cba0-4515-938d-3ec7c9f8965d"      # "65" is inside this id
+DETAIL = {"alert_id": ALERT, "action": "step_up", "reasons": ["AMOUNT_5X_NORM"], "amount": 981.5, "amount_ratio": 7.74,
+          "event_time": "2026-09-30 17:02:10", "merchant_id": "merch_00158"}
+TRACK = {"AMOUNT_5X_NORM": (531, 104, 0.1959), "VEL_5_IN_10M": (892, 404, 0.4529)}
+
+
+def record_runner(name, params):
+    if name == "alert_detail":
+        return [DETAIL]
+    if name == "rule_definitions":
+        return rule_definitions()
+    assert name == "rule_track_record"
+    if params["reason"] not in TRACK:
+        return [{"reason": params["reason"], "note": "no evaluated hits for this rule yet: precision not available"}]
+    hits, fraud, precision = TRACK[params["reason"]]
+    return [{"reason": params["reason"], "hits": hits, "fraud_hits": fraud, "precision": precision}]
+
+
+def test_digits_inside_an_id_do_not_back_a_number():
+    assert ungrounded("The rule is right 65% of the time.", [[DETAIL]], f"Explain alert {ALERT}.") == ["65%"]
+    assert ungrounded("The card made 158 purchases.", [[DETAIL]]) == ["158"]
+
+
+def test_ids_and_codes_can_be_quoted_whole():
+    text = f"Alert {ALERT} ({ALERT.split(':')[1]}) at merch_00158 fired AMOUNT_5X_NORM."
+    assert ungrounded(text, [[DETAIL]]) == []
+
+
+def test_a_date_or_count_does_not_back_a_percentage():
+    assert ungrounded("It happened on 2026-09-30 at 17:02.", [[DETAIL]]) == []
+    assert ungrounded("The rule is right 30% of the time.", [[DETAIL]]) == ["30%"]
+    assert ungrounded("17% were declined.", [[{"card_txns_10m": 17}]]) == ["17%"]
+    assert ungrounded("At least 50% were declined.", [rule_definitions()]) == []
+
+
+def test_track_record_is_the_fired_rules_and_written_by_code():
+    out = explain(ALERT, record_runner, FakeOpenAI(["Step-up: $981.50 is 7.7 times the usual spend."]))
+    assert out["ungrounded"] == []
+    assert out["answer"].endswith("Rule track record: AMOUNT_5X_NORM hits were fraud 19.6% of the time (104 of 531) "
+                                  "on this synthetic data.")
+    assert [q["params"] for q in out["queries"] if q["query"] == "rule_track_record"] == [{"reason": "AMOUNT_5X_NORM"}]
+
+
+def test_track_record_covers_every_fired_rule_and_says_when_there_is_none():
+    from explainer.explain import track_record
+    line = track_record(["VEL_5_IN_10M", "CARD_TEST_MERCHANT"], record_runner)
+    assert "VEL_5_IN_10M hits were fraud 45.3% of the time (404 of 892)" in line
+    assert "CARD_TEST_MERCHANT has no measured precision yet." in line
+    assert track_record([], record_runner) == ""
+
+
+def test_the_models_own_reliability_claim_is_retried_then_flagged():
+    claim = "Step-up on amount. The rule is right about 65% of the time."
+    fixed = explain(ALERT, record_runner, FakeOpenAI([claim, "Step-up on amount."]))
+    assert fixed["ungrounded"] == [] and "65%" not in fixed["answer"]
+    assert explain(ALERT, record_runner, FakeOpenAI([claim, claim]))["ungrounded"]
+
+
+def test_the_model_cannot_call_the_track_record_itself():
+    class Guesser(FakeOpenAI):
+        def create(self, **kw):
+            self.calls.append(kw)
+            if len(self.calls) == 1:
+                tc = NS(id="c1", function=NS(name="rule_track_record", arguments=json.dumps({"reason": "VEL_5_IN_10M"})))
+                return NS(choices=[NS(message=NS(content=None, tool_calls=[tc]))])
+            return NS(choices=[NS(message=NS(content="Step-up on amount.", tool_calls=None))])
+
+    client = Guesser([])
+    out = explain(ALERT, record_runner, client)
+    assert "not available" in client.calls[1]["messages"][3]["content"]
+    assert "VEL_5_IN_10M" not in out["answer"]
+
+
+def test_the_model_always_gets_the_fired_rules_threshold():
+    """Left to look it up, it once wrote "1700.66 km/h exceeds the threshold of 1700.66 km/h"."""
+    client = FakeOpenAI(["Step-up on amount."])
+    explain(ALERT, record_runner, client)
+    facts = client.calls[0]["messages"][1]["content"]
+    assert "at least 5 times" in facts and "900 km/h" not in facts      # the fired rule only
+
+
+def test_card_testing_and_velocity_alerts_always_get_the_card_history():
+    asked = []
+
+    def run(name, params):
+        asked.append((name, params))
+        if name == "alert_detail":
+            return [{**DETAIL, "reasons": ["CARD_TEST_FOLLOWUP"], "card_id": "card_0000760"}]
+        return rule_definitions() if name == "rule_definitions" else []
+
+    explain(ALERT, run, FakeOpenAI(["Step-up."]))
+    assert ("card_recent_txns", {"card_id": "card_0000760", "until": "2026-09-30 17:02:10"}) in asked
+
+
+def test_the_retry_can_still_use_tools():
+    client = FakeOpenAI(["12 frauds.", "Declined."])
+    explain("txn:t1", runner, client)
+    assert "tools" in client.calls[-1]

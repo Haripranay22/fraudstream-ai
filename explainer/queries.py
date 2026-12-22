@@ -1,5 +1,5 @@
 """5.01 the whitelist (#108): the ONLY SQL the explainer can run. The model picks a query by name and fills its
-parameters; it never writes SQL. Every query is read-only, parameter-bound, row-limited, and reads MARTS (plus
+parameters; it never writes SQL. rule_track_record is run by explain() itself, not by the model (#123). Every query is read-only, parameter-bound, row-limited, and reads MARTS (plus
 aggregate rule stats from EVAL). No query returns a transaction's own fraud label: an analyst explaining a live
 alert can't know the outcome yet, so neither can the model.
 """
@@ -31,7 +31,8 @@ class Query:
     description: str                 # what the model reads to choose it
     params: dict[str, str]           # name -> regex the value must match
     sql: str                         # %(name)s binds only
-    enums: dict[str, tuple] | None = None   # params the model must pick from a fixed list
+    enums: dict[str, tuple] | None = None   # params that must come from a fixed list
+    model_tool: bool = True          # False = only our code runs it; never offered to the model (#123)
 
 
 QUERIES = {q.name: q for q in [
@@ -76,7 +77,7 @@ QUERIES = {q.name: q for q in [
           f"""SELECT reason, SUM(hits) AS hits, SUM(fraud_hits) AS fraud_hits,
                      ROUND(SUM(fraud_hits) / NULLIF(SUM(hits), 0), 4) AS precision
               FROM {DB}.EVAL.EVAL_RULE_PERFORMANCE WHERE reason = %(reason)s GROUP BY reason""",
-          enums={"reason": REASON_CODES}),
+          enums={"reason": REASON_CODES}, model_tool=False),
     Query("rule_definitions",
           "The thresholds of every rule (rules-v1): what makes each reason code fire, and its action.",
           {}, ""),          # static: answered from rules_core, no SQL
@@ -161,14 +162,14 @@ def plain(v):
 
 
 def tool_schemas() -> list[dict]:
-    """OpenAI function-tool definitions for the whitelist."""
+    """OpenAI function-tool definitions: the whitelisted queries the model may call."""
     return [{"type": "function", "function": {
         "name": q.name, "description": q.description,
         "parameters": {"type": "object", "additionalProperties": False, "required": list(q.params),
                        "properties": {k: ({"type": "string", "enum": list(q.enums[k])} if q.enums and k in q.enums
                                           else {"type": "string", "pattern": f"^{v}$"})
                                       for k, v in q.params.items()}}}}
-        for q in QUERIES.values()]
+        for q in QUERIES.values() if q.model_tool]
 
 
 BASE_FIELDS = ("alert_id", "alert_type", "action", "reasons", "event_time", "amount", "merchant_id", "card_id",

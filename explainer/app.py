@@ -226,7 +226,7 @@ def detail_panel(alert: pd.Series) -> None:
             else:
                 st.markdown("<span class='verified'>✅ Every number was checked against the query results.</span>",
                             unsafe_allow_html=True)
-            st.caption("Queries the AI ran: " + ", ".join(q["query"] for q in out["queries"]))
+            st.caption("Queries run: " + ", ".join(q["query"] for q in out["queries"]))
 
     with st.expander("Raw alert data"):
         clean = {k: (reasons_of(v) if k == "reasons" else ts(v) if k == "event_time" else v)

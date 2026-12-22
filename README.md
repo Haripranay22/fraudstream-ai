@@ -2,7 +2,7 @@
 
 Real-time card fraud detection: Kafka → Spark Structured Streaming → Snowflake/dbt → Airflow, with an LLM analyst that explains alerts using only SQL-verified numbers.
 
-Status: Stages 1-5 built; Stages 1-4 verified end to end on a real Snowflake account. Stage 6 (AWS) not started. Design decisions: [PROGRESS.md](PROGRESS.md) (#1-#122), plan: [ROADMAP.md](ROADMAP.md).
+Status: Stages 1-5 built; Stages 1-4 verified end to end on a real Snowflake account. Stage 6 (AWS) not started. Design decisions: [PROGRESS.md](PROGRESS.md) (#1-#123), plan: [ROADMAP.md](ROADMAP.md).
 
 > Numbers are from the full re-run on the harder dataset (#116, #117, #120: look-alike legit traffic, account takeover, noisy labels), 2026-12-15, unless marked otherwise.
 
@@ -142,12 +142,14 @@ make airflow-down
 ## Stage 5: AI alert explainer
 
 ```
-analyst picks an alert ──► OpenAI (tool calling) ──► may ONLY call 6 whitelisted tools: 5 read-only SQL queries
-                                     │                  (alert detail, card history, customer norm, merchant on MARTS; rule track record on EVAL aggregates)
-                                     │                  + the static rule definitions
+analyst picks an alert ──► code runs the lookups every explanation needs (whitelisted queries): the alert, the fired
+                                     │  rules' definitions, the card's recent txns (velocity / card testing)
                                      ▼
-                            draft explanation ──► number check: every number must appear in a query result
-                                                  (else one retry, else flagged)
+                            OpenAI explains the evidence; may call 5 whitelisted tools for more (never writes SQL)
+                                     ▼
+                            number check: every number must match a query result (else one retry, else flagged)
+                                     ▼
+                            code adds the fired rule's track record (EVAL aggregate): the AI may not judge reliability (#123)
 ```
 ```bash
 make explain ALERT="txn:PASTE-TXN-ID"   # one alert in the terminal
