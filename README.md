@@ -1,8 +1,39 @@
 # fraudstream-ai
 
-Real-time card fraud detection: Kafka → Spark Structured Streaming → Snowflake/dbt → Airflow, with an LLM analyst that explains alerts using only SQL-verified numbers.
+Real-time card fraud detection: Kafka → Spark Structured Streaming → Snowflake/dbt → Airflow, with an LLM analyst assistant that explains alerts using only SQL-verified numbers.
 
-Status: Stages 1-5 built; Stages 1-4 verified end to end on a real Snowflake account. Stage 6 (AWS) not started. Design decisions: [PROGRESS.md](PROGRESS.md) (#1-#126), plan: [ROADMAP.md](ROADMAP.md).
+Status: complete and runs locally in Docker; verified end to end on a real Snowflake account. AWS deployment was scoped out (#127). Design decisions: [PROGRESS.md](PROGRESS.md) (#1-#127), plan: [ROADMAP.md](ROADMAP.md).
+
+## What it does
+
+Every transaction is scored seconds after it arrives. Rules with reason codes decide (allow / step-up / review / decline); an XGBoost model scores in shadow mode as a second opinion. Alerts land in an analyst desk where an LLM explains *why* an alert fired, but it can only use numbers from whitelisted, read-only queries, and a number check flags anything it can't back up. The LLM never decides, never writes SQL and never sees fraud labels.
+
+```mermaid
+flowchart LR
+  G[Synthetic generator<br/>5 fraud patterns + look-alikes] -->|transactions.raw| K[(Kafka)]
+  G -->|fraud.labels<br/>eval only| K
+  K --> S[Spark Structured Streaming<br/>validate · dedupe · watermark<br/>stateful rules + XGBoost shadow]
+  S -->|transactions.scored · alerts| K
+  K -->|loader| SF[(Snowflake RAW)]
+  SF --> D[dbt: STAGING → MARTS<br/>EVAL = labels, evaluation only]
+  A[Airflow daily DAG] -.orchestrates.-> S
+  A -.-> SF
+  A -.-> D
+  D --> UI[Alert desk + API<br/>Streamlit · FastAPI]
+  UI <-->|whitelisted queries<br/>+ number check| L[LLM explainer]
+```
+
+**Results** (held-out days 29–42, synthetic data, noisy labels):
+
+| | rules v1 | XGBoost (shadow) | rules + model |
+|---|---|---|---|
+| Fraud $ caught | 65% | 72% | 75% |
+| Cost vs no system | −51% | −67% | −70% |
+| Meets operating limits | yes | no | no |
+
+Why the model isn't promoted, why account takeover is caught 0% by design, and what the numbers can't tell you: see [Stage 2](#stage-2-spark-scoring--xgboost) and [docs/decisioning_design.md](docs/decisioning_design.md).
+
+**Design choices worth a look:** labels on a separate topic so they can't leak into scoring (enforced by a dbt test); event-time watermark and first-copy-wins dedupe for at-least-once delivery; a backfill that scores what the stream dropped as too late; costs and limits defined before any threshold was tuned (#62); harder data with look-alike legit traffic and noisy chargeback labels so the results aren't flattering (#116); an explicit LLM failure policy (#124).
 
 > Numbers are from the full re-run on the harder dataset (#116, #117, #120: look-alike legit traffic, account takeover, noisy labels), 2026-12-15, unless marked otherwise.
 
