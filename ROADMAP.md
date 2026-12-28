@@ -74,5 +74,5 @@ Snowflake-native (#98): dbt runs inside Snowflake (Workspaces / dbt Projects); a
 - [~] 5.05 RUN (you) — partly: live runs during the owner's test reports (#112, #115) found and fixed wrong answers; the formal 3-alert number check is still to do — — add OPENAI_API_KEY, explain 3 alerts (travel, velocity, card testing), check every number against Snowflake
 - [~] 5.06 BREAK — partly: the retest (#115) asked about a non-rule ("Card recently tested") and the fix makes it answer "not available" — — ask it something the whitelist can't answer; confirm it says "not available" instead of guessing
 
-## Stage 6 — AWS + docs (expand when started)
-Terraform infra → deploy → architecture diagram → final README with metrics
+## Stage 6 — AWS + docs
+AWS deployment scoped out by the owner (#127): the project runs locally in Docker. Docs done: README with architecture diagram and final metrics.

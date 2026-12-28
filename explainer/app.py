@@ -210,14 +210,16 @@ def detail_panel(alert: pd.Series) -> None:
 
     st.divider()
     if st.button("✨ Explain with AI", type="primary", width="stretch", key=f"explain:{alert['alert_id']}"):
-        if DEMO:
-            st.info("Demo mode: the AI explanation needs Snowflake + OPENAI_API_KEY (run `make app`).")
+        from explainer.explain import explain
+        from explainer.llm import make_client, model_from_env, policy_from_env
+        if DEMO:      # scripted answer, but the real lookups, number check and track record (explainer/demo_llm.py)
+            from explainer.demo_llm import ScriptedClient
+            st.caption("Demo mode: a scripted model answer (no OpenAI call). The number check below is real.")
+            out = explain(alert["alert_id"], run, ScriptedClient())
         else:
-            from explainer.explain import explain
-            from explainer.llm import make_client, model_from_env, policy_from_env
             with st.spinner("The model can only run whitelisted queries; every number is checked…"):
                 out = explain(alert["alert_id"], run, make_client(), model_from_env(), policy_from_env())
-            show_explanation(out)
+        show_explanation(out)
 
     with st.expander("Raw alert data"):
         clean = {k: (reasons_of(v) if k == "reasons" else ts(v) if k == "event_time" else v)

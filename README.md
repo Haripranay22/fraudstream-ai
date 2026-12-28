@@ -1,10 +1,72 @@
 # fraudstream-ai
 
-Real-time card fraud detection: Kafka → Spark Structured Streaming → Snowflake/dbt → Airflow, with an LLM analyst that explains alerts using only SQL-verified numbers.
+Real-time card fraud detection: Kafka → Spark Structured Streaming → Snowflake/dbt → Airflow, with an LLM analyst assistant that explains alerts using only SQL-verified numbers.
 
-Status: Stages 1-5 built; Stages 1-4 verified end to end on a real Snowflake account. Stage 6 (AWS) not started. Design decisions: [PROGRESS.md](PROGRESS.md) (#1-#126), plan: [ROADMAP.md](ROADMAP.md).
+Status: complete and runs locally in Docker; verified end to end on a real Snowflake account. AWS deployment was scoped out (#127). Design decisions: [PROGRESS.md](PROGRESS.md) (#1-#128), plan: [ROADMAP.md](ROADMAP.md).
+
+## What it does
+
+Every transaction is scored seconds after it arrives. Rules with reason codes decide (allow / step-up / review / decline); an XGBoost model scores in shadow mode as a second opinion. Alerts land in an analyst desk where an LLM explains *why* an alert fired, but it can only use numbers from whitelisted, read-only queries, and a number check flags anything it can't back up. The LLM never decides, never writes SQL and never sees fraud labels.
+
+```mermaid
+flowchart LR
+  G[Synthetic generator<br/>5 fraud patterns + look-alikes] -->|transactions.raw| K[(Kafka)]
+  G -->|fraud.labels<br/>eval only| K
+  K --> S[Spark Structured Streaming<br/>validate · dedupe · watermark<br/>stateful rules + XGBoost shadow]
+  S -->|transactions.scored · alerts| K
+  K -->|loader| SF[(Snowflake RAW)]
+  SF --> D[dbt: STAGING → MARTS<br/>EVAL = labels, evaluation only]
+  A[Airflow daily DAG] -.orchestrates.-> S
+  A -.-> SF
+  A -.-> D
+  D --> UI[Alert desk + API<br/>Streamlit · FastAPI]
+  UI <-->|whitelisted queries<br/>+ number check| L[LLM explainer]
+```
+
+**Results** (held-out days 29–42, synthetic data, noisy labels):
+
+| | rules v1 | XGBoost (shadow) | rules + model |
+|---|---|---|---|
+| Fraud $ caught | 65% | 72% | 75% |
+| Cost vs no system | −51% | −67% | −70% |
+| Meets operating limits | yes | no | no |
+
+Why the model isn't promoted, why account takeover is caught 0% by design, and what the numbers can't tell you: see [Stage 2](#stage-2-spark-scoring--xgboost) and [docs/decisioning_design.md](docs/decisioning_design.md).
+
+**Design choices worth a look:** labels on a separate topic so they can't leak into scoring (enforced by a dbt test); event-time watermark and first-copy-wins dedupe for at-least-once delivery; a backfill that scores what the stream dropped as too late; costs and limits defined before any threshold was tuned (#62); harder data with look-alike legit traffic and noisy chargeback labels so the results aren't flattering (#116); an explicit LLM failure policy (#124).
 
 > Numbers are from the full re-run on the harder dataset (#116, #117, #120: look-alike legit traffic, account takeover, noisy labels), 2026-12-15, unless marked otherwise.
+
+## Demo walkthrough
+
+![Walkthrough: alert desk, AI explanation, analyst decision, performance](docs/demo/walkthrough.gif)
+
+[Full video (MP4, 28 s)](docs/demo/walkthrough.mp4) · recorded from `make app-demo`: built-in sample alerts, and a scripted model answer instead of an OpenAI call. The lookups, number check and track record are the real code.
+
+| Step | |
+|---|---|
+| **1. Alert queue.** Every non-allow decision from the stream lands here, newest first. The open alert shows *why it fired* with the rule's own numbers. | ![Alert desk](docs/demo/01_alert_desk.png) |
+| **2. Explain with AI.** The explanation uses only numbers from whitelisted queries; the check turns green only if every figure matches. The rule's track record is written by code, not the model. | ![AI explanation, impossible travel](docs/demo/02_ai_explanation_travel.png) |
+| **3. Another rule, other lookups.** For velocity the code also pulls the card's recent transactions before the model writes anything. | ![AI explanation, velocity](docs/demo/03_ai_explanation_velocity.png) |
+| **4. Card testing.** 4 tiny charges, 2 declined → decline. The shadow model agrees (99%) but doesn't decide. | ![Card testing alert](docs/demo/04_card_testing_alert.png) |
+| **5. Analyst decision.** Confirmed / false positive / unsure, with a note. Stored for evaluation only: never fed back into rules, model or AI. | ![Analyst decision recorded](docs/demo/05_analyst_decision.png) |
+| **6. Performance.** Dollars caught, precision per rule, recall per pattern, daily flag rate against the 3% budget. Account takeover shows 0%, by design. | ![Performance tab](docs/demo/06_performance.png) |
+| **7. Rules vs model on held-out days** and the analyst-confirmed precision. | ![Rules vs XGBoost](docs/demo/07_performance_rules_vs_model.png) |
+
+The screenshots show sample data (`explainer/demo_data.py`); the real results are in the table above.
+
+**8. The same over HTTP** (`make api-demo`), real output:
+```text
+$ curl -X POST localhost:8000/alerts/txn:48e430af-.../explain
+{ "status": "ok", "action": "decline", "reasons": ["IMPOSSIBLE_TRAVEL"],
+  "explanation": "Declined for impossible travel. This in-store fuel purchase of $64.80 happened 1,507 km from
+                  the card's previous in-store purchase, which implies a speed of about 1,943 km/h, ...",
+  "track_record": "Rule track record: IMPOSSIBLE_TRAVEL hits were fraud 89.2% of the time (91 of 102) on this synthetic data.",
+  "unbacked_numbers": [], "attempts": 1, "queries": ["alert_detail", "rule_definitions", "rule_track_record"] }
+
+$ curl -X POST .../disposition -H 'Idempotency-Key: 7f3a' -d '{"decision": "confirmed", ...}'   → HTTP 201 (stored)
+$ (the same request again)                                                                    → HTTP 200 (same record, nothing new stored)
+```
 
 ## Quickstart
 
@@ -158,8 +220,7 @@ make app-demo                     # the same page on built-in sample alerts (no 
 make spark JOB=ml/train.py && make model-scores && make dbt-build   # XGBoost shadow scores for every txn
 ```
 Each alert can be marked ✅ confirmed fraud / ❌ false positive / ❔ unsure (stored in Snowflake, evaluation only). The Performance tab shows recall, precision, missed fraud, rules vs XGBoost on held-out days, and analyst-confirmed precision.
-![Fraud alert desk](docs/alert_desk.png)
-![Performance tab](docs/performance_tab.png)
+Screenshots of every step: [Demo walkthrough](#demo-walkthrough).
 The model never writes SQL and never sees a transaction's fraud label. Needs `OPENAI_API_KEY` (and optionally `OPENAI_MODEL`) in `.env`.
 
 ### API

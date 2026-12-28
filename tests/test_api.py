@@ -94,7 +94,7 @@ def test_demo_mode_needs_no_snowflake_and_no_openai(monkeypatch):
     monkeypatch.setattr(main, "demo_dispositions", MemoryDispositions())
     client, alert_id = TestClient(main.app), demo_data.ALERTS[0]["alert_id"]
     body = client.post(f"/alerts/{alert_id}/explain").json()
-    assert body["status"] == "llm_unavailable" and body["attempts"] == 0 and "1,943 km/h" in body["evidence"][0]["detail"]
+    assert body["status"] == "ok" and "1,943 km/h" in body["explanation"] and "1,943 km/h" in body["evidence"][0]["detail"]
     r = client.post(f"/alerts/{alert_id}/disposition", json=CONFIRMED, headers={"Idempotency-Key": "k1"})
     assert r.status_code == 201
 
