@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import date as _date
+from datetime import timedelta as _td
+
 ALERTS = [
     {"alert_id": "txn:48e430af-d42f-484c-acdf-e7c493b291df", "alert_type": "txn", "action": "decline",
      "reasons": '["IMPOSSIBLE_TRAVEL"]', "event_time": "2026-10-12 01:09:45", "amount": 64.80, "entity_id": "card_0000017"},
@@ -53,31 +56,41 @@ def runner(name: str, params: dict) -> list[dict]:
         return [d] if d else []
     if name == "card_recent_txns":
         return RECENT
+    if name == "rule_track_record":
+        return [r for r in PERF["rules"] if r["reason"] == params["reason"]]
     return []
 
 PERF = {
-    "totals": [{"txns": 185571, "fraud_txns": 3105, "fraud_caught": 904, "fraud_usd": 433350.0,
-                "fraud_caught_usd": 265400.0, "flagged": 1699, "good_customers_flagged": 795,
+    "totals": [{"txns": 185571, "fraud_txns": 3105, "fraud_caught": 901, "fraud_usd": 433350.0,
+                "fraud_caught_usd": 265100.0, "flagged": 1696, "good_customers_flagged": 795,
                 "first_day": "2026-09-01", "last_day": "2026-10-12"}],
     "rules": [{"reason": "VEL_5_IN_10M", "hits": 885, "fraud_hits": 576, "precision": 0.651},
               {"reason": "AMOUNT_5X_NORM", "hits": 477, "fraud_hits": 134, "precision": 0.281},
               {"reason": "CARD_TEST_FOLLOWUP", "hits": 163, "fraud_hits": 34, "precision": 0.209},
               {"reason": "CARD_TEST_PROBE", "hits": 109, "fraud_hits": 102, "precision": 0.936},
               {"reason": "IMPOSSIBLE_TRAVEL", "hits": 102, "fraud_hits": 91, "precision": 0.892}],
-    "patterns": [{"fraud_pattern": "account_takeover", "fraud_txns": 318, "caught": 3, "fraud_usd": 21000.0, "caught_usd": 300.0},
+    "patterns": [{"fraud_pattern": "account_takeover", "fraud_txns": 318, "caught": 0, "fraud_usd": 21000.0, "caught_usd": 0.0},
                  {"fraud_pattern": "amount_spike", "fraud_txns": 168, "caught": 134, "fraud_usd": 160000.0, "caught_usd": 138000.0},
                  {"fraud_pattern": "card_testing", "fraud_txns": 1308, "caught": 139, "fraud_usd": 61000.0, "caught_usd": 39000.0},
                  {"fraud_pattern": "impossible_travel", "fraud_txns": 148, "caught": 91, "fraud_usd": 39000.0, "caught_usd": 24000.0},
                  {"fraud_pattern": "velocity_burst", "fraud_txns": 1163, "caught": 537, "fraud_usd": 152350.0, "caught_usd": 64100.0}],
-    "daily": [{"event_date": f"2026-09-{d:02d}", "dollar_recall": 0.55 + 0.1 * ((d * 7) % 5) / 4,
+    "daily": [{"event_date": str(_date(2026, 9, 1) + _td(days=d - 1)), "dollar_recall": 0.55 + 0.1 * ((d * 7) % 5) / 4,
                "intervention_rate": 0.008 + 0.004 * ((d * 3) % 4) / 3, "total_cost": 3000 + 150 * (d % 6)}
-              for d in range(4, 31)],
+              for d in range(4, 43)],
     "model": [{"scored_by_model": 185571}],
 }
 
 import random as _r
 _r.seed(1)
-COMPARE = [{"event_date": f"2026-10-{d:02d}", "is_fraud": f, "amount": round(_r.uniform(5, 900), 2),
-            "intervened": f and _r.random() < 0.6 or (not f and _r.random() < 0.01),
-            "model_score": _r.uniform(0.75, 1.0) if f and _r.random() < 0.85 else _r.uniform(0, 0.8)}
-           for d in range(1, 13) for f in [True] * 25 + [False] * 1500]
+
+
+def _row(d: int, fraud: bool) -> dict:
+    """Shaped like the real re-run (#121): rules catch ~2/3 of fraud, the model a bit more, 1-2% of good txns flagged."""
+    rules = _r.random() < (0.62 if fraud else 0.009)
+    model_hit = _r.random() < ((0.85 if rules else 0.55) if fraud else 0.02)
+    return {"event_date": str(_date(2026, 9, 1) + _td(days=d - 1)), "is_fraud": fraud,
+            "amount": round(_r.uniform(5, 900), 2), "intervened": rules,
+            "model_score": _r.uniform(0.75, 1.0) if model_hit else _r.uniform(0, 0.74)}
+
+
+COMPARE = [_row(d, f) for d in range(1, 43) for f in [True] * 25 + [False] * 1600]

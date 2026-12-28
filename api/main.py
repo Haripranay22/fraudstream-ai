@@ -56,7 +56,10 @@ def get_query_runner(con=Depends(get_connection)):
 
 
 def get_llm_client():
-    return None if is_demo() else make_client()
+    if is_demo():         # scripted answers; the lookups and number check are real (explainer/demo_llm.py)
+        from explainer.demo_llm import ScriptedClient
+        return ScriptedClient()
+    return make_client()
 
 
 def get_disposition_store(con=Depends(get_connection)) -> DispositionStore:
